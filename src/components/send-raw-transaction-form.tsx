@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useAtomValue } from "jotai";
-import type { UmKeystore } from "@/types/wallet";
+import type { WalletKeystore } from "@/types/wallet";
 import type { WagmiPreparedTransaction } from "@/types/transaction";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,7 @@ import {
   useSendTransaction,
 } from "wagmi";
 import { activeWalletAtom } from "@/atoms/activeWalletAtom";
-import { decryptWalletToAccount } from "@/lib/um-wallet";
+import { decryptWalletToAccount } from "@/lib/ethnym-wallet";
 import { truncateAddress } from "@/lib/utils";
 import { TransactionStatus } from "@/components/transaction-status";
 
@@ -39,7 +39,7 @@ export function validateTransaction(value: string): WagmiPreparedTransaction | s
 
 export default function SendRawTransactionForm() {
   const config = useConfig();
-  const activeWallet = useAtomValue<UmKeystore | null>(activeWalletAtom);
+  const activeWallet = useAtomValue<WalletKeystore | null>(activeWalletAtom);
 
   const {
     data: rawTransactionHash,

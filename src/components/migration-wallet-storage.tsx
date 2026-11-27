@@ -2,25 +2,30 @@ import { useAtom } from "jotai";
 import { walletsAtom } from "@/atoms/walletsAtom";
 import { Button } from "@/components/ui/button";
 import { TriangleAlert } from "lucide-react";
-import type { UmKeystore } from "@/types/wallet";
+import type { WalletKeystore } from "@/types/wallet";
 
-const CURRENT_UM_VERSION = "0.0.1";
+const CURRENT_WALLET_VERSION = "0.0.1";
 const CURRENT_META_TYPE = "password-keystore-seedphrase";
 
-function needsMigration(wallet: UmKeystore): boolean {
+function needsMigration(wallet: WalletKeystore): boolean {
   return (
-    wallet.meta.umVersion !== CURRENT_UM_VERSION ||
+    wallet.meta.walletVersion !== CURRENT_WALLET_VERSION ||
     wallet.meta.type !== CURRENT_META_TYPE
   );
 }
 
-function migrateWallet(wallet: UmKeystore): UmKeystore {
+function migrateWallet(wallet: WalletKeystore): WalletKeystore {
+  // Wallets created before the rename store their version as `umVersion`.
+  // Drop it so only `walletVersion` remains.
+  const meta: WalletKeystore["meta"] & { umVersion?: string } = { ...wallet.meta };
+  delete meta.umVersion;
+
   return {
     ...wallet,
     meta: {
-      ...wallet.meta,
+      ...meta,
       type: CURRENT_META_TYPE,
-      umVersion: CURRENT_UM_VERSION,
+      walletVersion: CURRENT_WALLET_VERSION,
     },
   };
 }
@@ -44,11 +49,11 @@ export default function MigrationWalletStorage() {
         <TriangleAlert className="w-4 h-4 shrink-0" />
         <p className="text-xs font-medium">
           {staleCount} wallet{staleCount > 1 ? "s are" : " is"} on an older storage
-          format (missing <code>umVersion</code>).
+          format (missing <code>walletVersion</code>).
         </p>
       </div>
       <p className="text-xs text-muted-foreground">
-        Click below to migrate to the current format ({CURRENT_UM_VERSION}). No keys are changed — only metadata is updated.
+        Click below to migrate to the current format ({CURRENT_WALLET_VERSION}). No keys are changed — only metadata is updated.
       </p>
       <Button
         type="button"

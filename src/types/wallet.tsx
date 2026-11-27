@@ -1,10 +1,10 @@
 import type { Keystore } from 'ox';
 
-export type UmKeystore = Keystore.Keystore & {
+export type WalletKeystore = Keystore.Keystore & {
   meta: {
     type: string;
     note: string;
-    umVersion?: string;
+    walletVersion?: string;
   };
   name: string;
   address: string;

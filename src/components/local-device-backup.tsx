@@ -29,9 +29,13 @@ import { Loader2, Download, Eye, EyeOff } from "lucide-react";
 //   2. base64-decode encryption.iv and data
 //   3. AES-GCM-256 decrypt(key, iv, data)
 //   4. JSON.parse the resulting plaintext
+//
+// Backups exported before the format was renamed use the identifier
+// "um-wallet-backup". The layout is otherwise identical, so the importer
+// should accept both.
 
-interface UmWalletBackup {
-  format: "um-wallet-backup";
+interface WalletBackup {
+  format: "wallet-backup";
   version: 1;
   createdAt: string;         // ISO 8601
   encryption: {
@@ -73,8 +77,8 @@ function ExportBackup() {
 
       const { kdfSalt, iv, data } = await encrypt(plaintext, value.password);
 
-      const backup: UmWalletBackup = {
-        format: "um-wallet-backup",
+      const backup: WalletBackup = {
+        format: "wallet-backup",
         version: 1,
         createdAt: new Date().toISOString(),
         encryption: {
