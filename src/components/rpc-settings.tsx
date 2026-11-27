@@ -6,9 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { mainnet } from "wagmi/chains";
 import { Save, Trash2, Check } from "lucide-react";
-import { validateUrl } from "@/lib/settings";
+import { DEFAULT_RPC_URL, validateUrl } from "@/lib/settings";
 
-const DEFAULT_RPC_URL = import.meta.env.VITE_MAINNET_RPC_URL as string;
 
 export default function RpcSettings() {
   const [settings, setSettings] = useAtom(settingsAtom);

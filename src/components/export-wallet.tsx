@@ -27,7 +27,7 @@ export default function ExportWallet() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `unitmetal-wallets-DO_NOT_DELETE.json`;
+    a.download = `ethnym-wallets-DO_NOT_DELETE.json`;
     a.click();
   }
 

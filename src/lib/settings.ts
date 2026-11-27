@@ -10,3 +10,10 @@ export function validateUrl(url: string): string | null {
   }
   return null;
 }
+
+/**
+ * Mainnet RPC used when the user hasn't saved a custom one in settings.
+ * VITE_MAINNET_RPC_URL overrides it at build time.
+ */
+export const DEFAULT_RPC_URL: string =
+  import.meta.env.VITE_MAINNET_RPC_URL || "https://rpc.zxstim.com/rpc/ethereum";

@@ -33,8 +33,8 @@ export default function SiteHeader() {
         <div className="flex flex-row items-center gap-6">
           <a href="/">
             <img
-              src="/unitmetal-symbol.svg"
-              alt="UnitMetal Logo"
+              src="/ethnym-symbol.svg"
+              alt="ETHnym Logo"
               width={30}
               height={30}
               className="max-w-48 dark:invert"

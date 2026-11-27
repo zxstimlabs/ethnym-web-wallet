@@ -5,6 +5,7 @@ import { createConfig, WagmiProvider, http } from "wagmi";
 import { ThemeProvider } from "@/components/theme-provider.tsx";
 import { Provider as JotaiProvider, useAtomValue } from "jotai";
 import { offlineModeAtom, SETTINGS_KEY } from "@/atoms/settingsAtom";
+import { DEFAULT_RPC_URL } from "@/lib/settings";
 import type { WalletSettings } from "@/types/setting";
 
 // ── RPC resolution ────────────────────────────────────────────────────────────
@@ -22,7 +23,7 @@ function getInitialRpcUrl(): string {
   } catch {
     // ignore parse errors
   }
-  return import.meta.env.VITE_MAINNET_RPC_URL as string;
+  return DEFAULT_RPC_URL;
 }
 
 const config = createConfig({

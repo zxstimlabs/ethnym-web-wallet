@@ -13,7 +13,7 @@ export default function CloudSync() {
           <span className="text-md font-medium uppercase tracking-wide">Coming soon</span>
         </div>
         <p className="text-muted-foreground">
-          Cloud Sync lets you store your encrypted wallet backup directly on UnitMetal's secure cloud infrastructure —
+          Cloud Sync lets you store your encrypted wallet backup directly on ETHnym's secure cloud infrastructure —
           always with your data encrypted and no unencrypted data ever leaving your device.
         </p>
       </div>

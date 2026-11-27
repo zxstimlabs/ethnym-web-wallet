@@ -18,7 +18,7 @@ export default function Footer() {
               <Button className="w-fit rounded-none">
                 <a
                   className="flex flex-row gap-2 items-center"
-                  href="https://x.com/unitmetalHQ"
+                  href="https://x.com/zxstim"
                   target="blank"
                 >
                   Go to X account <ExternalLink className="w-4 h-4" />
@@ -77,7 +77,7 @@ export default function Footer() {
               </a>
               <a
                 className="flex flex-row gap-2 items-center dark:text-blue-400 text-blue-500 underline underline-offset-4 w-fit"
-                href="https://github.com/unitmetalhq"
+                href="https://github.com/zxstimlabs"
                 target="_blank"
               >
                 Explore our repositories <ExternalLink className="w-4 h-4" />
@@ -85,7 +85,7 @@ export default function Footer() {
             </div>
           </div>
           <div className="grid grid-cols-3 border border-primary [&>*:not(:last-child)]:border-r *:border-primary">
-            <a target="_blank" href="https://x.com/unitmetalHQ">
+            <a target="_blank" href="https://x.com/zxstim">
               <div className="flex py-6 items-center justify-center text-primary-foreground">
                 <img
                   className="dark:invert"
@@ -96,7 +96,7 @@ export default function Footer() {
                 />
               </div>
             </a>
-            <a target="_blank" href="https://github.com/unitmetalhq">
+            <a target="_blank" href="https://github.com/zxstimlabs">
               <div className="flex py-6 items-center justify-center text-primary-foreground">
                 <img
                   className="dark:invert"

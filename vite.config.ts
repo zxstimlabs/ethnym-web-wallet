@@ -19,8 +19,8 @@ export default defineConfig({
         globPatterns: [],
       },
       manifest: {
-        name: "UnitMetal Web Wallet",
-        short_name: "UnitMetalW",
+        name: "ETHnym Web Wallet",
+        short_name: "ETHnym",
         description: "Super lightweight web wallet for professionals",
         theme_color: "#000000",
         background_color: "#000000",

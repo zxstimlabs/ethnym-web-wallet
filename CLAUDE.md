@@ -36,7 +36,7 @@ This is a React-based Ethereum web wallet built with Vite, designed to run entir
 
 **Wallet Storage**: Wallets are encrypted client-side using `ox` library's Keystore encryption with PBKDF2 key derivation. Mnemonic phrases are encrypted with user passwords and stored in browser storage via Jotai atoms.
 
-**Chain Configuration**: Wagmi is configured with multiple EVM chains (mainnet, arbitrum, base, unichain + testnets). RPC URLs come from environment variables prefixed with `VITE_` (e.g., `VITE_MAINNET_RPC_URL`).
+**Chain Configuration**: Wagmi is configured with multiple EVM chains (mainnet, arbitrum, base, unichain + testnets). The mainnet RPC defaults to `https://rpc.zxstim.com/rpc/ethereum` (`DEFAULT_RPC_URL` in `src/lib/settings.ts`). `VITE_MAINNET_RPC_URL` overrides it at build time, and a custom RPC saved in settings overrides both.
 
 **Component Styling**: Components use `class-variance-authority` (CVA) for variant-based styling. The `cn()` utility combines `clsx` and `tailwind-merge`.
 
