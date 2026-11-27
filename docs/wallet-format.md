@@ -1,0 +1,198 @@
+# Wallet record format
+
+The ETHnym web wallet, browser extension, Swift app and Android app all read and write this
+format. Keep this file identical in every repo.
+
+## Shape
+
+```jsonc
+{
+  // Ethereum v3 keystore (ox `Keystore`). Present for types that encrypt a secret.
+  "crypto": { "...": "..." },
+  "id": "8040b190-c567-4e54-a229-17bd073e4c2a",
+  "version": 3,
+
+  "meta": {
+    "walletVersion": 1,
+    "type": "secret-phrase",
+    "path": "m/44'/60'/0'/0/0",
+    "hasPassphrase": false,
+    "note": "BIP-39 secret phrase, encrypted with the wallet password (Ethereum v3 keystore)."
+  },
+  "name": "Main",
+  "address": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+}
+```
+
+`address` is the checksummed address of the account the wallet unlocks. A `passkey` record has
+no keystore: it keeps `id` (a random UUID), `meta`, `name` and `address` (see below).
+
+## Rules
+
+1. **One record everywhere.** Stored wallets, wallet exports (`*-DO_NOT_DELETE.json`), keystore
+   backups and the wallets inside a full-device backup all use this exact record. `meta` says
+   what the wallet is, never where the file came from.
+2. **`type` names the credential**, in kebab-case. Variants of the same credential are fields,
+   not new types. A 12-word and a 24-word phrase are both `secret-phrase`, and so is a phrase
+   with a 13th/25th word (a BIP-39 passphrase).
+
+   | type | status |
+   |---|---|
+   | `secret-phrase`, `private-key`, `passkey` | in use |
+   | `watch-only`, `hardware` | reserved, defined when built |
+
+   An app that meets a `type` it doesn't know treats the record like a newer one (rule 4).
+
+3. **`meta` holds only what an app needs before decrypting**: how to unlock the wallet and how
+   to derive its address. Anything the secret itself reveals, such as the word count, stays out.
+4. **`walletVersion` is an integer** for the shape of the record. Any change to `meta` fields
+   bumps it. A record without an integer `walletVersion` is legacy (version 0).
+   - Apps upgrade records older than the version they know.
+   - Apps never upgrade or replace the `meta` of a record newer than the version they know.
+     They leave it as it is and tell the user to update the app.
+   - When an app saves a record for any other reason, such as a rename, it keeps every field,
+     including ones it doesn't know. (In Swift, a plain `Codable` struct drops unknown keys.)
+5. **`note` is for people who open the file.** Always write it; code never reads it.
+6. **Readers first.** When the format changes, every app ships support for reading the new
+   version before any app starts writing it.
+
+## Types
+
+### `secret-phrase` (walletVersion 1)
+
+- **Encrypted plaintext:** the BIP-39 phrase, words separated by single spaces (12, 15, 18, 21
+  or 24 words).
+- **`path`:** BIP-32 derivation path of `address`. Default `m/44'/60'/0'/0/0`.
+- **`hasPassphrase`:** `true` when a BIP-39 passphrase (the 13th/25th word) is part of the seed.
+  Where the passphrase is kept is decided when passphrase support is built; until then always
+  `false`.
+- **Created as:** 12 words (128 bits) or 24 words (256 bits), English wordlist.
+
+### `private-key` (walletVersion 1)
+
+```jsonc
+"meta": {
+  "walletVersion": 1,
+  "type": "private-key",
+  "note": "Private key, encrypted with the wallet password (Ethereum v3 keystore)."
+}
+```
+
+- **Encrypted plaintext:** the raw 32-byte secp256k1 private key. This is the standard Ethereum
+  v3 keystore layout, so the `crypto` section reads like any other wallet's keystore file.
+- **`address`:** the key's address. No other fields: a private key has one account.
+- **Created as:** a random key, or imported. On import, input of 64 hex characters (with or
+  without `0x`) is a private key; anything else is a secret phrase.
+
+### `passkey` (walletVersion 1)
+
+The passkey holds the wallet, and the record is only a cache of it: everything in the record can
+be rebuilt from the passkey. There's no password; every use asks for the passkey (Face ID, Touch
+ID or the device PIN).
+
+```jsonc
+{
+  "id": "5b2f0c1e-8a6d-4f0e-9c3a-2d7b1e4f6a90",
+  "meta": {
+    "walletVersion": 1,
+    "type": "passkey",
+    "kind": "24-words",                // "12-words" | "24-words" | "private-key"
+    "secretSource": "prf",             // "prf" | "user-id"
+    "rpId": "ethnym.com",
+    "credentialId": "0x…",             // the passkey's raw ID, hex
+    "path": "m/44'/60'/0'/0/0",        // 12-words and 24-words only
+    "note": "ETHnym passkey wallet. Its secret lives in the passkey, not in this file."
+  },
+  "name": "coffeeshop.42",
+  "address": "0x…"
+}
+```
+
+- **The secret** is 32 bytes:
+  - `secretSource: "prf"`: the passkey's PRF output for the input `ethnym wallet secret v1`
+    (UTF-8). Changing that input changes every PRF wallet.
+  - `secretSource: "user-id"`: bytes 3–34 of the passkey's user ID. Only used where PRF isn't
+    available, because a user ID is ordinary data to password managers and passkey exports.
+- **The kind** says what the secret becomes: `12-words` is the BIP-39 English phrase of its first
+  16 bytes, `24-words` the phrase of all 32, and `private-key` the 32 bytes as a secp256k1 key.
+- **`rpId`** is `ethnym.com` on `ethnym.com` and its subdomains. Development and preview hosts use
+  their own hostname, and their passkeys only work there.
+
+#### The passkey's user ID
+
+The user ID is fixed when the passkey is created and holds at most 64 bytes:
+
+| Bytes | Content |
+|---|---|
+| 0 | Layout version: `1` |
+| 1 | Secret source: `1` = PRF, `2` = user ID |
+| 2 | Kind: `1` = 12 words, `2` = 24 words, `3` = private key |
+| 3–34 | 32 random bytes: the secret when the source is the user ID, unused with PRF |
+| 35– | The name, ASCII, at most 23 bytes (58 bytes in all) |
+
+The passkey's `user.name` and `user.displayName` are the name too, which is what password
+managers and the passkey picker show.
+
+#### Names
+
+A name works like a username: a handle of 3–20 lowercase letters and digits starting with a
+letter, a dot, and two random digits from `01` to `99`, such as `coffeeshop.42`. Input is
+lowercased. The app picks a suffix no wallet on the same device uses; without a server, two
+devices can still pick the same name, and the address stays the real identifier.
+
+#### Creating
+
+1. **Predict PRF.** `PublicKeyCredential.getClientCapabilities()["extension:prf"]` says whether the
+   browser supports PRF, but not whether the password manager does. A browser without
+   `getClientCapabilities()` gets a PRF attempt.
+2. **Create the passkey:** a platform authenticator, a discoverable credential
+   (`residentKey: "required"`), `userVerification: "required"`, and the PRF extension when it was
+   predicted. The user ID's source byte records the prediction.
+3. **Confirm PRF.** Some password managers return the PRF output at creation; otherwise one
+   assertion right after creation gets it, which is a second prompt. If the passkey has no PRF,
+   ask the password manager to drop it (WebAuthn Signal API, `signalUnknownCredential`) and create
+   it again with source "user ID".
+4. **Save the record,** and call `navigator.storage.persist()`.
+
+#### Unlocking
+
+Every payment or reveal asks for the passkey with `userVerification: "required"` and, for PRF
+wallets, the PRF extension. The user ID's kind and source must match the record, and the account
+derived from the secret must have the record's address.
+
+#### Restoring
+
+Without a record (cleared storage, a new device with the synced passkey), an assertion with an
+empty `allowCredentials` lets the user pick one of the relying party's passkeys. It always asks
+for PRF, because the secret source is only known once the user ID is read. The credential ID,
+user ID and PRF output give the kind, source, secret, name and address, so nothing needs typing.
+A restored record gets a new `id`; an app that already has a record with the same `credentialId`
+keeps that one instead.
+
+#### Renaming (planned)
+
+The name in the user ID can't change. A rename updates the record, the name the password manager
+shows (Signal API, `signalCurrentUserDetails`, where supported) and, where the password manager
+supports it, a copy in the passkey's `largeBlob`. A restore uses the `largeBlob` name if there is
+one, otherwise the name in the user ID.
+
+### Keystores without wallet metadata
+
+A v3 keystore with no `meta`, such as one exported from another Ethereum wallet, holds a private
+key when its plaintext is exactly 32 bytes, and a secret phrase otherwise.
+
+## Legacy records (walletVersion 0)
+
+| Written by | `meta` |
+|---|---|
+| web wallet, Swift app (stored wallets) | `type: "password-keystore-seedphrase"`, `umVersion: "0.0.1"` |
+| extension (stored wallets), keystore tools in all apps | `type: "secret-phrase"`, no version |
+
+All legacy wallets are secret-phrase wallets on the default path, so the upgrade needs no
+password: set `walletVersion: 1`, `type: "secret-phrase"`, `path: "m/44'/60'/0'/0/0"`,
+`hasPassphrase: false` and the current `note`, and delete `umVersion`.
+
+## Full-device backup file
+
+`format` is `"wallet-backup"`. Files written before the rename say `"um-wallet-backup"` with an
+otherwise identical layout; readers accept both. The wallets inside follow the rules above.

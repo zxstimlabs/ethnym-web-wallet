@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAtomValue } from "jotai";
-import type { WalletKeystore } from "@/types/wallet";
+import type { Wallet } from "@/types/wallet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useForm, useStore } from "@tanstack/react-form";
@@ -25,7 +25,8 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RefreshCcw } from "lucide-react";
-import { decryptWalletToAccount } from "@/lib/ethnym-wallet";
+import { unlockWallet } from "@/lib/ethnym-wallet";
+import { isPasskeyWallet } from "@/lib/wallet-meta";
 import { recordActivity } from "@/lib/activity";
 import type { ActivityRecord } from "@/types/activity";
 import { TransactionStatus } from "@/components/transaction-status";
@@ -40,7 +41,10 @@ export default function SendErc721TokenForm() {
   const isDesktop = useMediaQuery("(min-width: 768px)");
 
   // current active wallet
-  const activeWallet = useAtomValue<WalletKeystore | null>(activeWalletAtom);
+  const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
+  // Passkey wallets unlock with Face ID, Touch ID or the device PIN instead of a password.
+  const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
+  const [unlockError, setUnlockError] = useState<string | null>(null);
 
   // capture submit-time data to record on confirmation
   const pendingActivityRef = useRef<Omit<ActivityRecord, "id" | "timestamp" | "txHash"> | null>(null);
@@ -77,7 +81,14 @@ export default function SendErc721TokenForm() {
           return;
         }
 
-        const account = decryptWalletToAccount(activeWallet, value.password);
+        let account;
+        try {
+          setUnlockError(null);
+          account = await unlockWallet(activeWallet, value.password);
+        } catch (error) {
+          setUnlockError(error instanceof Error ? error.message : String(error));
+          return;
+        }
 
         // resolve ENS to address if needed
         let recipientAddress: Address;
@@ -572,12 +583,13 @@ export default function SendErc721TokenForm() {
         </div>
 
         {/* password */}
+        {!usesPasskey && (
         <div className="border-t-2 border-primary pt-4 border-dotted">
           <form.Field
             name="password"
             validators={{
               onChange: ({ value }) =>
-                !value ? "Please enter your wallet password" : undefined,
+                !usesPasskey && !value ? "Please enter your wallet password" : undefined,
             }}
           >
             {(field) => (
@@ -597,6 +609,8 @@ export default function SendErc721TokenForm() {
             )}
           </form.Field>
         </div>
+        )}
+        {unlockError && <p className="text-xs text-red-400">{unlockError}</p>}
 
         {/* submit + status */}
         <div className="flex flex-col gap-2">

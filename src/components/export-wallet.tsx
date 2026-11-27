@@ -2,23 +2,29 @@ import { useState } from "react";
 import { useForm } from "@tanstack/react-form";
 import type { AnyFieldApi } from "@tanstack/react-form";
 import { useAtomValue } from "jotai";
-import type { WalletKeystore } from "@/types/wallet";
+import type { Wallet } from "@/types/wallet";
 import { walletsAtom } from "@/atoms/walletsAtom";
 import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Loader2, Eye, EyeOff } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
-import { Keystore, Bytes } from "ox";
+import { revealWalletSecret, secretToString } from "@/lib/ethnym-wallet";
+import { isPasskeyWallet, walletSecretType } from "@/lib/wallet-meta";
 import CopyButton from "@/components/copy-button";
 
 export default function ExportWallet() {
-  const wallets = useAtomValue<Array<WalletKeystore>>(walletsAtom);
-  const activeWallet = useAtomValue<WalletKeystore | null>(activeWalletAtom);
+  const wallets = useAtomValue<Array<Wallet>>(walletsAtom);
+  const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
   const [exportedSecretPhrase, setExportedSecretPhrase] = useState<
     string | null
   >(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
+  const secretLabel =
+    activeWallet && walletSecretType(activeWallet) === "private-key" ? "private key" : "secret phrase";
+  // Passkey wallets reveal their secret with Face ID, Touch ID or the device PIN instead of a password.
+  const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
 
   function downloadAllKeystores() {
     const blob = new Blob([JSON.stringify(wallets, null, 2)], {
@@ -47,24 +53,16 @@ export default function ExportWallet() {
       password: "",
     },
     onSubmit: async ({ value }) => {
-      // Parse the keystore.
-      const keystore = activeWallet;
+      if (!activeWallet) return;
 
-      // Derive the key using your password.
-      const key = Keystore.toKey(keystore as Keystore.Keystore, {
-        password: value.password,
-      });
-
-      // Decrypt the private key.
-      const mnemonicBytes = Keystore.decrypt(
-        keystore as Keystore.Keystore,
-        key
-      );
-
-      const mnemonicPhrase = Bytes.toString(Bytes.fromHex(mnemonicBytes));
-
-      // Set the output decrypted mnemonic phrase.
-      setExportedSecretPhrase(mnemonicPhrase);
+      // Set the output decrypted secret phrase or private key.
+      try {
+        setRevealError(null);
+        setExportedSecretPhrase(secretToString(await revealWalletSecret(activeWallet, value.password)));
+      } catch (error) {
+        setRevealError(error instanceof Error ? error.message : String(error));
+        return;
+      }
 
       // Reset the form.
       exportActiveWalletForm.reset();
@@ -75,9 +73,11 @@ export default function ExportWallet() {
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-2">
         <h3 className="text-md text-muted-foreground">
-          {activeWallet
-            ? `Download backup keystore for the current wallet`
-            : "Select a wallet to download the backup keystore"}
+          {!activeWallet
+            ? "Select a wallet to download the backup keystore"
+            : usesPasskey
+              ? "Download the current wallet's record. Its secret stays in the passkey, so reveal it below to back it up"
+              : `Download backup keystore for the current wallet`}
         </h3>
         <Button
           onClick={downloadActiveKeystore}
@@ -101,8 +101,8 @@ export default function ExportWallet() {
         <div className="border-t-2 border-primary border-dotted" />
         <h3 className="text-md text-muted-foreground">
           {activeWallet
-            ? "Export and reveal current wallet secret phrase"
-            : "Select a wallet to export and reveal the secret phrase"}
+            ? `Export and reveal current wallet ${secretLabel}`
+            : "Select a wallet to export and reveal its secret phrase or private key"}
         </h3>
         <form
           onSubmit={(e) => {
@@ -112,11 +112,12 @@ export default function ExportWallet() {
           }}
         >
           <div className="flex flex-col gap-2">
+            {!usesPasskey && (
             <exportActiveWalletForm.Field
               name="password"
               validators={{
                 onChange: ({ value }) =>
-                  !value ? "Please enter a password" : undefined,
+                  !usesPasskey && !value ? "Please enter a password" : undefined,
               }}
             >
               {(field) => (
@@ -150,6 +151,8 @@ export default function ExportWallet() {
                 </div>
               )}
             </exportActiveWalletForm.Field>
+            )}
+            {revealError && <p className="text-xs text-red-400">{revealError}</p>}
             <exportActiveWalletForm.Subscribe
               selector={(state) => [state.canSubmit, state.isSubmitting]}
             >
@@ -190,7 +193,7 @@ export default function ExportWallet() {
         <div className="flex flex-col gap-2">
           <Textarea
             value={exportedSecretPhrase || ""}
-            placeholder="Your exported secret phrase"
+            placeholder={`Your exported ${secretLabel}`}
             className="rounded-none border-primary text-base"
             readOnly
             rows={10}

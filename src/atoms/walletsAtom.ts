@@ -1,4 +1,4 @@
 import { atomWithStorage } from "jotai/utils";
-import type { WalletKeystore } from "@/types/wallet";
+import type { Wallet } from "@/types/wallet";
 
-export const walletsAtom = atomWithStorage<Array<WalletKeystore>>("wallets", []);
+export const walletsAtom = atomWithStorage<Array<Wallet>>("wallets", []);

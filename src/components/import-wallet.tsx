@@ -1,27 +1,62 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 // import { useAtomValue } from "jotai";
-import { useSetAtom } from "jotai";
+import { useAtom } from "jotai";
 import type { WalletKeystore } from "@/types/wallet";
+import { importWallet, looksLikePrivateKey, parsePrivateKey } from "@/lib/ethnym-wallet";
+import { isPasskeySupported, restorePasskeyWallet } from "@/lib/passkey-wallet";
+import { isPasskeyWallet } from "@/lib/wallet-meta";
 // import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { Textarea } from "@/components/ui/textarea";
 import { walletsAtom } from "@/atoms/walletsAtom";
 import { Input } from "@/components/ui/input";
 import { useForm } from "@tanstack/react-form";
 import type { AnyFieldApi } from "@tanstack/react-form";
-import { Keystore, Bytes } from "ox";
-import { mnemonicToAccount } from "viem/accounts";
 import { Loader2 } from "lucide-react";
 
+/** A readable reason a passkey restore failed. */
+function restoreErrorMessage(error: unknown): string {
+  if (error instanceof DOMException && error.name === "NotAllowedError") {
+    return "No passkey was picked, or the request timed out.";
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 export default function ImportWallet() {
-  // const wallets = useAtomValue<Array<WalletKeystore>>(walletsAtom);
   // const activeWallet = useAtomValue<WalletKeystore | null>(activeWalletAtom);
-  const setWallets = useSetAtom(walletsAtom);
+  const [wallets, setWallets] = useAtom(walletsAtom);
+  const passkeySupported = isPasskeySupported();
+  const [restoring, setRestoring] = useState(false);
+  const [restoreStatus, setRestoreStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedKeystore, setSelectedKeystore] = useState<WalletKeystore | WalletKeystore[] | null>(
     null
   );
   const [pastedKeystore, setPastedKeystore] = useState<string | null>(null);
+
+  // rebuild a passkey wallet from a passkey the user picks
+  async function handleRestorePasskey() {
+    setRestoreStatus(null);
+    setRestoring(true);
+    try {
+      const restored = await restorePasskeyWallet();
+      const existing = wallets.find(
+        (wallet) => isPasskeyWallet(wallet) && wallet.meta.credentialId === restored.meta.credentialId,
+      );
+      if (existing) {
+        setRestoreStatus({ ok: true, text: `${existing.name} is already in this browser.` });
+        return;
+      }
+      setWallets((prevWallets) => [...prevWallets, restored]);
+      // Ask the browser not to evict this site's storage when space runs low.
+      void navigator.storage?.persist?.();
+      setRestoreStatus({ ok: true, text: `Restored ${restored.name}.` });
+    } catch (error) {
+      setRestoreStatus({ ok: false, text: restoreErrorMessage(error) });
+    } finally {
+      setRestoring(false);
+    }
+  }
 
   // read file when selected
   function readKeystoreFile(file: File) {
@@ -68,33 +103,11 @@ export default function ImportWallet() {
       secretPhrase: "",
     },
     onSubmit: async ({ value }) => {
-      const mnemonic = value.secretPhrase;
-
-      const address = mnemonicToAccount(mnemonic as string).address;
-
-      // Convert the mnemonic phrase to bytes.
-      const mnemonicBytes = Bytes.fromString(mnemonic as string);
-
-      // Derive the key using the provided password.
-      const [key, opts] = Keystore.pbkdf2({ password: value.password });
-
-      // Encrypt the mnemonic phrase.
-      const encrypted = Keystore.encrypt(mnemonicBytes, key, opts);
-
-      // Add the metadata to the encrypted keystore.
-      const encryptedWithMeta = {
-        ...encrypted,
-        meta: {
-          type: "password-keystore-seedphrase",
-          note: "the 12 words secret phrase (aka mnemonic phrase) is encrypted with the password using the keystore encryption process",
-          walletVersion: "0.0.1",
-        },
-        name: value.name,
-        address: address,
-      } as WalletKeystore;
+      // A private key if it's 64 hex characters, otherwise a secret phrase.
+      const wallet = importWallet(value.secretPhrase, value.password, value.name);
 
       // Add the new wallet to the list of wallets in browser storage.
-      setWallets((prevWallets) => [...prevWallets, encryptedWithMeta]);
+      setWallets((prevWallets) => [...prevWallets, wallet]);
 
       // Reset the form.
       importSecretPhraseForm.reset();
@@ -104,6 +117,26 @@ export default function ImportWallet() {
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-2">
+        <h3 className="text-md text-muted-foreground">
+          Restore with passkey
+        </h3>
+        <p className="text-xs text-muted-foreground">
+          {passkeySupported
+            ? "Pick one of your ETHnym passkeys. Use this after clearing this browser, or on a new device where your passkeys have synced."
+            : "This browser doesn't support passkeys."}
+        </p>
+        <Button
+          onClick={handleRestorePasskey}
+          disabled={!passkeySupported || restoring}
+          size="sm"
+          className="w-fit rounded-none hover:cursor-pointer"
+        >
+          {restoring ? <Loader2 className="w-4 h-4 animate-spin" /> : "Restore"}
+        </Button>
+        {restoreStatus && (
+          <p className={`text-xs ${restoreStatus.ok ? "text-green-500" : "text-red-400"}`}>{restoreStatus.text}</p>
+        )}
+        <div className="border-t-2 border-primary border-dotted" />
         <h3 className="text-md text-muted-foreground">
           Import with keystore file
         </h3>
@@ -147,7 +180,7 @@ export default function ImportWallet() {
         </Button>
         <div className="border-t-2 border-primary border-dotted" />
         <h3 className="text-md text-muted-foreground">
-          Import with secret phrase
+          Import with secret phrase or private key
         </h3>
         <form
           onSubmit={(e) => {
@@ -207,7 +240,11 @@ export default function ImportWallet() {
               name="secretPhrase"
               validators={{
                 onChange: ({ value }) =>
-                  !value ? "Please enter a secret phrase" : undefined,
+                  !value
+                    ? "Please enter a secret phrase or private key"
+                    : looksLikePrivateKey(value) && !parsePrivateKey(value)
+                      ? "That isn't a valid private key"
+                      : undefined,
               }}
             >
               {(field) => (
@@ -218,7 +255,7 @@ export default function ImportWallet() {
                     value={field.state.value || ""}
                     className="rounded-none border-primary text-base"
                     onChange={(e) => field.handleChange(e.target.value)}
-                    placeholder="Enter your secret phrase here"
+                    placeholder="Enter your secret phrase or private key here"
                     required
                   />
                   <SecretPhraseFieldInfo field={field} />
@@ -315,11 +352,11 @@ function SecretPhraseFieldInfo({ field }: { field: AnyFieldApi }) {
   return (
     <>
       {!field.state.meta.isTouched ? (
-        <em>Please enter a secret phrase</em>
+        <em>Please enter a secret phrase or private key</em>
       ) : field.state.meta.isTouched && !field.state.meta.isValid ? (
         <em
           className={`${
-            field.state.meta.errors.join(",") === "Please enter a secret phrase"
+            field.state.meta.errors.join(",") === "Please enter a secret phrase or private key"
               ? ""
               : "text-red-400"
           }`}

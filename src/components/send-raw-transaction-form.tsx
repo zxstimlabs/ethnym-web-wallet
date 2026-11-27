@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAtomValue } from "jotai";
-import type { WalletKeystore } from "@/types/wallet";
+import type { Wallet } from "@/types/wallet";
 import type { WagmiPreparedTransaction } from "@/types/transaction";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,8 @@ import {
   useSendTransaction,
 } from "wagmi";
 import { activeWalletAtom } from "@/atoms/activeWalletAtom";
-import { decryptWalletToAccount } from "@/lib/ethnym-wallet";
+import { unlockWallet } from "@/lib/ethnym-wallet";
+import { isPasskeyWallet } from "@/lib/wallet-meta";
 import { truncateAddress } from "@/lib/utils";
 import { TransactionStatus } from "@/components/transaction-status";
 
@@ -39,7 +40,10 @@ export function validateTransaction(value: string): WagmiPreparedTransaction | s
 
 export default function SendRawTransactionForm() {
   const config = useConfig();
-  const activeWallet = useAtomValue<WalletKeystore | null>(activeWalletAtom);
+  const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
+  // Passkey wallets unlock with Face ID, Touch ID or the device PIN instead of a password.
+  const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
+  const [unlockError, setUnlockError] = useState<string | null>(null);
 
   const {
     data: rawTransactionHash,
@@ -65,7 +69,14 @@ export default function SendRawTransactionForm() {
         return;
       }
 
-      const account = decryptWalletToAccount(activeWallet, value.password);
+      let account;
+      try {
+        setUnlockError(null);
+        account = await unlockWallet(activeWallet, value.password);
+      } catch (error) {
+        setUnlockError(error instanceof Error ? error.message : String(error));
+        return;
+      }
 
       sendTransaction({
         account,
@@ -223,12 +234,13 @@ export default function SendRawTransactionForm() {
             </div>
           </div>
         )}
+        {!usesPasskey && (
         <div className="border-t-2 border-primary pt-4 border-dotted">
           <form.Field
             name="password"
             validators={{
               onChange: ({ value }) =>
-                !value ? "Please enter your wallet password" : undefined,
+                !usesPasskey && !value ? "Please enter your wallet password" : undefined,
             }}
           >
             {(field) => (
@@ -248,6 +260,8 @@ export default function SendRawTransactionForm() {
             )}
           </form.Field>
         </div>
+        )}
+        {unlockError && <p className="text-xs text-red-400">{unlockError}</p>}
         <div className="flex flex-col gap-2">
           <form.Subscribe
             selector={(state) => [

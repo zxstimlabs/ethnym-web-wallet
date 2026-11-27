@@ -4,9 +4,14 @@ import { Input } from "@/components/ui/input";
 import { useForm } from "@tanstack/react-form";
 import type { AnyFieldApi } from "@tanstack/react-form";
 import { Loader2 } from "lucide-react";
-import { Keystore, Bytes } from "ox";
 import type { WalletKeystore } from "@/types/wallet";
-import { mnemonicToAccount } from "viem/accounts";
+import {
+  decryptSecret,
+  importWallet,
+  looksLikePrivateKey,
+  parsePrivateKey,
+  secretToString,
+} from "@/lib/ethnym-wallet";
 import { Textarea } from "@/components/ui/textarea";
 import CopyButton from "@/components/copy-button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -26,31 +31,9 @@ export default function KeystoreWallet() {
       password: "",
     },
     onSubmit: async ({ value }) => {
-      // Derive the address from the seed phrase.
-      const address = mnemonicToAccount(value.mnemonicPhrase).address;
-
-      // Convert the mnemonic phrase to bytes.
-      const mnemonicBytes = Bytes.fromString(value.mnemonicPhrase);
-
-      // Derive the key using the provided password.
-      const [key, opts] = Keystore.pbkdf2({ password: value.password });
-
-      // Encrypt the mnemonic phrase.
-      const encrypted = Keystore.encrypt(mnemonicBytes, key, opts);
-
-      // Add the metadata to the encrypted keystore.
-      const encryptedWithMeta = {
-        ...encrypted,
-        meta: {
-          type: "secret-phrase",
-          note: "the 12 words secret phrase (aka mnemonic phrase) is encrypted with the password using the keystore encryption process",
-        },
-        name: value.name,
-        address: address,
-      } as WalletKeystore;
-
       // Set the output backup keystore.
-      setOutputBackupKeystore(encryptedWithMeta);
+      // A private key if it's 64 hex characters, otherwise a secret phrase.
+      setOutputBackupKeystore(importWallet(value.mnemonicPhrase, value.password, value.name));
       // Reset the form.
       anySeedPhraseBackupForm.reset();
     },
@@ -65,17 +48,9 @@ export default function KeystoreWallet() {
     onSubmit: async ({ value }) => {
       // Parse the keystore.
       const keystore = JSON.parse(value.keystore);
-      
-      // Derive the key using your password.
-      const key = Keystore.toKey(keystore, { password: value.password })
-      
-      // Decrypt the private key.
-      const mnemonicBytes = Keystore.decrypt(keystore, key);
-
-      const mnemonicPhrase = Bytes.toString(Bytes.fromHex(mnemonicBytes));
 
       // Set the output decrypted mnemonic phrase.
-      setOutputDecryptedMnemonicPhrase(mnemonicPhrase);
+      setOutputDecryptedMnemonicPhrase(secretToString(decryptSecret(keystore, value.password)));
     },
   });
 
@@ -120,7 +95,7 @@ export default function KeystoreWallet() {
             </TabsTrigger>
           </TabsList>
           <TabsContent value="encrypt" className="flex flex-col gap-2">
-            <p className="text-muted-foreground text-xs">Convert any mnemonic phrase to a keystore</p>
+            <p className="text-muted-foreground text-xs">Convert any secret phrase or private key to a keystore</p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -179,7 +154,11 @@ export default function KeystoreWallet() {
                   name="mnemonicPhrase"
                   validators={{
                     onChange: ({ value }) =>
-                      !value ? "Please enter a mnemonic phrase" : undefined,
+                      !value
+                        ? "Please enter a mnemonic phrase"
+                        : looksLikePrivateKey(value) && !parsePrivateKey(value)
+                          ? "That isn't a valid private key"
+                          : undefined,
                   }}
                 >
                   {(field) => (
@@ -190,7 +169,7 @@ export default function KeystoreWallet() {
                         value={field.state.value || ""}
                         onChange={(e) => field.handleChange(e.target.value)}
                         type="text"
-                        placeholder="Mnemonic phrase"
+                        placeholder="Secret phrase or private key"
                         className="rounded-none border-primary text-base"
                         required
                       />
@@ -275,7 +254,7 @@ export default function KeystoreWallet() {
             </div>
           </TabsContent>
           <TabsContent value="decrypt" className="flex flex-col gap-2">
-            <p className="text-muted-foreground text-xs">Decrypt any keystore to a mnemonic phrase</p>
+            <p className="text-muted-foreground text-xs">Decrypt any keystore to its secret phrase or private key</p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();

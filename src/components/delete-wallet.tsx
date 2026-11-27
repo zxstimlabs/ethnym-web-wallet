@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
-import type { WalletKeystore } from "@/types/wallet";
+import type { Wallet } from "@/types/wallet";
 import { walletsAtom } from "@/atoms/walletsAtom";
 import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { Button } from "@/components/ui/button";
@@ -8,15 +8,17 @@ import { useForm } from "@tanstack/react-form";
 import type { AnyFieldApi } from "@tanstack/react-form";
 import { Input } from "@/components/ui/input";
 import { Loader2 } from "lucide-react";
-import { Keystore, Bytes } from "ox";
-import { mnemonicToAccount } from "viem/accounts";
+import { unlockWallet } from "@/lib/ethnym-wallet";
+import { isPasskeyWallet } from "@/lib/wallet-meta";
 
 
 export default function DeleteWallet() {
   const setWallets = useSetAtom(walletsAtom);
-  const activeWallet = useAtomValue<WalletKeystore | null>(activeWalletAtom);
+  const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
   const setActiveWallet = useSetAtom(activeWalletAtom);
   const [wrongPassword, setWrongPassword] = useState(false);
+  // Passkey wallets confirm with Face ID, Touch ID or the device PIN instead of a password.
+  const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
 
   const deleteWalletForm = useForm({
     defaultValues: {
@@ -24,29 +26,11 @@ export default function DeleteWallet() {
     },
     onSubmit: async ({ value }) => {
 
-      const keystore = activeWallet;
+      if (!activeWallet) return;
 
-      // Derive the key using your password.
-      const key = Keystore.toKey(keystore as Keystore.Keystore, {
-        password: value.password,
-      });
-
+      // Confirms the password or passkey: throws if it's wrong or the account isn't this wallet's address.
       try {
-        // Decrypt the private key.
-        const mnemonicBytes = Keystore.decrypt(
-          keystore as Keystore.Keystore,
-          key
-        );
-
-        const mnemonicPhrase = Bytes.toString(Bytes.fromHex(mnemonicBytes));
-
-        const address = mnemonicToAccount(mnemonicPhrase).address;
-        
-        // compare the address with the active wallet address
-        if (address !== activeWallet?.address) {
-          setWrongPassword(true);
-          return;
-        }
+        await unlockWallet(activeWallet, value.password);
       } catch {
         setWrongPassword(true);
         return;
@@ -78,6 +62,8 @@ export default function DeleteWallet() {
         }}
       >
         <div className="flex flex-col gap-2">
+          {!usesPasskey && (
+          <>
           <div className="flex flex-row gap-2 items-start">
             <div className="w-6 h-6 bg-primary text-secondary flex items-center justify-center">
               1
@@ -88,7 +74,7 @@ export default function DeleteWallet() {
             name="password"
             validators={{
               onChange: ({ value }) =>
-                !value ? "Please enter a password" : undefined,
+                !usesPasskey && !value ? "Please enter a password" : undefined,
             }}
           >
             {(field) => (
@@ -108,11 +94,17 @@ export default function DeleteWallet() {
             )}
           </deleteWalletForm.Field>
           <div className="border-t-2 border-primary my-4 border-dotted" />
+          </>
+          )}
           <div className="flex flex-row gap-2 items-start">
             <div className="w-6 h-6 bg-primary text-secondary flex items-center justify-center">
-              2
+              {usesPasskey ? 1 : 2}
             </div>
-            <div>Confirm to proceed with deleting your wallet</div>
+            <div>
+              {usesPasskey
+                ? "Confirm with your passkey to delete this wallet from this browser. The passkey stays in your password manager."
+                : "Confirm to proceed with deleting your wallet"}
+            </div>
           </div>
           <deleteWalletForm.Subscribe
             selector={(state) => [state.canSubmit, state.isSubmitting]}
@@ -153,7 +145,9 @@ export default function DeleteWallet() {
       </form>
       {wrongPassword && (
         <div className="flex flex-row gap-2 items-center bg-red-500 p-2 text-white">
-          <p className="text-sm">Wrong password. Please try again.</p>
+          <p className="text-sm">
+            {usesPasskey ? "Couldn't confirm with the passkey. Please try again." : "Wrong password. Please try again."}
+          </p>
         </div>
       )}
     </div>
