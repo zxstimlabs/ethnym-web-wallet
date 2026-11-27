@@ -13,7 +13,10 @@ import type { AnyFieldApi } from "@tanstack/react-form";
 import { Loader2, Eye, EyeOff, Dices } from "lucide-react";
 import { useAtom } from "jotai";
 import { walletsAtom } from "@/atoms/walletsAtom";
-import { createWallet, type NewWalletKind } from "@/lib/ethnym-wallet";
+import { createWallet, createWalletFromDice, type NewWalletKind } from "@/lib/ethnym-wallet";
+import { diceToWalletSecret, rollsError, type Die } from "@/lib/dice-wallet";
+import DiceRollInput from "@/components/dice-roll-input";
+import DiceWalletResult, { type DiceWalletCreated } from "@/components/dice-wallet-result";
 import {
   createPasskeyWallet,
   handleError,
@@ -36,6 +39,18 @@ const NEW_WALLET_KINDS: { kind: NewWalletKind; label: string }[] = [
   { kind: "private-key", label: "Private key" },
 ];
 
+type Randomness = "browser" | "dice";
+
+const RANDOMNESS: { randomness: Randomness; label: string }[] = [
+  { randomness: "browser", label: "Browser randomness" },
+  { randomness: "dice", label: "Dice rolls" },
+];
+
+const DICE: { die: Die; label: string }[] = [
+  { die: "d6", label: "Six-sided" },
+  { die: "d16", label: "16-sided (hex)" },
+];
+
 /** A readable reason a passkey couldn't be created. */
 function passkeyErrorMessage(error: unknown): string {
   if (error instanceof DOMException) {
@@ -52,8 +67,16 @@ export default function CreateWallet() {
   const [protection, setProtection] = useState<Protection>("password");
   const [suffix, setSuffix] = useState(randomSuffix);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [randomness, setRandomness] = useState<Randomness>("browser");
+  const [die, setDie] = useState<Die>("d6");
+  // The rolls and the created dice wallet's secret live only in memory, never in storage.
+  const [rolls, setRolls] = useState("");
+  const [diceResult, setDiceResult] = useState<DiceWalletCreated | null>(null);
   const passkeySupported = isPasskeySupported();
   const usesPasskey = protection === "passkey";
+  // Dice only apply to password wallets: a passkey wallet's secret comes from the passkey.
+  const usesDice = !usesPasskey && randomness === "dice";
+  const rollsReady = rollsError(rolls, die, kind) === undefined;
 
   async function createWithPasskey(handle: string) {
     // Keep the suffix shown to the user unless a wallet on this device already has that name.
@@ -88,6 +111,27 @@ export default function CreateWallet() {
         return;
       }
 
+      if (usesDice) {
+        try {
+          // The secret phrase or private key the rolls make, encrypted with the password.
+          const wallet = createWalletFromDice(kind, die, rolls, value.password, value.name);
+          setWallets((prevWallets) => [...prevWallets, wallet]);
+          setDiceResult({
+            name: wallet.name,
+            address: wallet.address,
+            die,
+            kind,
+            rolls,
+            secret: diceToWalletSecret(rolls, die, kind),
+          });
+          setRolls("");
+          form.reset();
+        } catch (error) {
+          setCreateError(error instanceof Error ? error.message : String(error));
+        }
+        return;
+      }
+
       // Generate a random secret phrase or private key, encrypted with the password.
       const wallet = createWallet(kind, value.password, value.name);
 
@@ -104,6 +148,14 @@ export default function CreateWallet() {
     setProtection(next);
     setCreateError(null);
     form.reset();
+  }
+
+  if (diceResult) {
+    return (
+      <div className="flex flex-col gap-2">
+        <DiceWalletResult result={diceResult} onDone={() => setDiceResult(null)} />
+      </div>
+    );
   }
 
   return (
@@ -145,6 +197,47 @@ export default function CreateWallet() {
           </Button>
         ))}
       </div>
+      {!usesPasskey && (
+        <div className="flex flex-row gap-2" role="group" aria-label="Randomness">
+          {RANDOMNESS.map((option) => (
+            <Button
+              key={option.randomness}
+              type="button"
+              size="sm"
+              variant={randomness === option.randomness ? "default" : "outline"}
+              aria-pressed={randomness === option.randomness}
+              onClick={() => setRandomness(option.randomness)}
+              className="hover:cursor-pointer rounded-none"
+            >
+              {option.label}
+            </Button>
+          ))}
+        </div>
+      )}
+      {usesDice && (
+        <>
+          <div className="flex flex-row gap-2" role="group" aria-label="Die">
+            {DICE.map((option) => (
+              <Button
+                key={option.die}
+                type="button"
+                size="sm"
+                variant={die === option.die ? "default" : "outline"}
+                aria-pressed={die === option.die}
+                onClick={() => {
+                  // The dice have different faces, so start the rolls over.
+                  setDie(option.die);
+                  setRolls("");
+                }}
+                className="hover:cursor-pointer rounded-none"
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+          <DiceRollInput die={die} kind={kind} rolls={rolls} onChange={setRolls} />
+        </>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -269,7 +362,7 @@ export default function CreateWallet() {
                 <Button
                   className="hover:cursor-pointer rounded-none"
                   type="submit"
-                  disabled={!canSubmit || isSubmitting}
+                  disabled={!canSubmit || isSubmitting || (usesDice && !rollsReady)}
                 >
                   {isSubmitting ? (
                     <>

@@ -84,6 +84,28 @@ no keystore: it keeps `id` (a random UUID), `meta`, `name` and `address` (see be
 - **Created as:** a random key, or imported. On import, input of 64 hex characters (with or
   without `0x`) is a private key; anything else is a secret phrase.
 
+### Creating from dice (password wallets)
+
+For people who'd rather not trust the app's randomness, a `secret-phrase` or `private-key` wallet
+can come from dice. The record is the same as any other; nothing in it says dice were used.
+
+| Die | Rolls | Secret |
+|---|---|---|
+| Six-sided (`1`–`6`) | At least 50 for 12 words, at least 99 for 24 words or a private key | SHA-256 of the rolls as ASCII text, such as `SHA-256("3615226…")`: its first 16 bytes for 12 words, all 32 for 24 words or a private key |
+| 16-sided (`0`–`9`, `a`–`f`) | Exactly 32 for 12 words, exactly 64 for 24 words or a private key | The rolls themselves, as hex |
+
+- **The six-sided method is Coldcard's and SeedSigner's,** so those devices give the same words
+  from the same rolls. Each roll is about 2.58 bits: 50 rolls cover 128 bits, and 99 rolls
+  (255.9 bits) is the hardware-wallet convention for 256.
+- **Spaces and separators** in typed rolls are ignored; hex is case-insensitive.
+- **A private key outside the curve** (practically only all `0`s or all `f`s on a 16-sided die)
+  is refused: add a roll (six-sided) or roll again (16-sided).
+- **Apps warn but don't block** on rolls that look made up: a long run of one face (8 on a
+  six-sided die, 5 on a 16-sided one), counting (1, 2, 3, …) in more than half the steps, or a
+  six-sided spread failing a chi-square test at about p = 0.001.
+- **Rolls are never stored.** After creating, an app may show the steps (rolls, SHA-256, words or
+  key, address) so the user can check them with a tool the app didn't write; checking is optional.
+
 ### `passkey` (walletVersion 1)
 
 The passkey holds the wallet, and the record is only a cache of it: everything in the record can

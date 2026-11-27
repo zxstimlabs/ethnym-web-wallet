@@ -10,6 +10,7 @@ import {
   walletType,
 } from "@/lib/wallet-meta";
 import { revealPasskeyWalletSecret, unlockPasskeyWallet } from "@/lib/passkey-wallet";
+import { diceToWalletSecret, type Die } from "@/lib/dice-wallet";
 
 // Creating, encrypting and decrypting wallet records: see docs/wallet-format.md.
 // Keep this file identical across the ETHnym apps. Components call these
@@ -152,4 +153,21 @@ export async function unlockWallet(wallet: Wallet, password: string) {
  */
 export async function revealWalletSecret(wallet: Wallet, password: string): Promise<WalletSecret> {
   return isPasskeyWallet(wallet) ? revealPasskeyWalletSecret(wallet) : decryptSecret(wallet, password);
+}
+
+/**
+ * Creates a wallet from dice rolls (see dice-wallet.ts), encrypted with a
+ * password. Throws if the rolls aren't complete.
+ */
+export function createWalletFromDice(
+  kind: NewWalletKind,
+  die: Die,
+  rolls: string,
+  password: string,
+  name: string,
+): WalletKeystore {
+  const secret = diceToWalletSecret(rolls, die, kind);
+  return secret.type === "private-key"
+    ? encryptPrivateKey(secret.privateKey, password, name)
+    : encryptSecretPhrase(secret.phrase, password, name);
 }

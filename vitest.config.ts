@@ -5,6 +5,32 @@ import path from "path";
 
 export default defineConfig({
   plugins: [react()],
+  // Pre-bundle what the tests import. Otherwise Vite finds React and friends
+  // mid-run, reloads, and component tests load two copies of React on a cold cache.
+  optimizeDeps: {
+    include: [
+      "react",
+      "react-dom",
+      "react-dom/client",
+      "react/jsx-runtime",
+      "react/jsx-dev-runtime",
+      "jotai",
+      "jotai/utils",
+      "@tanstack/react-form",
+      "@base-ui/react/button",
+      "@base-ui/react/input",
+      "lucide-react",
+      "class-variance-authority",
+      "clsx",
+      "tailwind-merge",
+      "@scure/bip39",
+      "dexie",
+      "ox",
+      "viem",
+      "viem/accounts",
+      "wagmi",
+    ],
+  },
   test: {
     browser: {
       provider: playwright(),
