@@ -1,2 +1,8 @@
+[install]
+# Save exact versions (no ^ or ~) when adding packages.
+exact = true
+# Only install versions published at least 7 days ago (in seconds).
+minimumReleaseAge = 604800
+
 [test]
 preload = "./tests/happydom.ts"
