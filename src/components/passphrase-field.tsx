@@ -8,6 +8,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { PASSPHRASE_REQUIRED } from "@/lib/passphrase-validator";
+import { unsavedSecretInputProps } from "@/lib/secret-input";
 
 /**
  * The passphrase of a wallet that has one, for unlocking it: a TanStack Form
@@ -27,13 +28,9 @@ export default function PassphraseField({ field }: { field: AnyFieldApi }) {
           aria-label="Passphrase"
           value={field.state.value || ""}
           onChange={(e) => field.handleChange(e.target.value)}
-          type={show ? "text" : "password"}
+          {...unsavedSecretInputProps(show)}
           placeholder="Passphrase"
           className="text-base"
-          autoComplete="off"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
         />
         <InputGroupAddon align="inline-end">
           <InputGroupButton

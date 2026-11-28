@@ -510,3 +510,59 @@ describe("passkey wallets in the shared wallet functions", () => {
     expect(() => decryptSecret(wallet as never, "")).toThrow(/no keystore/);
   });
 });
+
+describe("passkeys on a phone (the QR code)", () => {
+  const hintsOf = (options: CredentialCreationOptions | CredentialRequestOptions | undefined) =>
+    (options?.publicKey as { hints?: string[] } | undefined)?.hints;
+
+  test("a new passkey goes on this device by default", async () => {
+    const fake = fakeAuthenticator({ prf: true, prfAtCreate: true });
+    await createPasskeyWallet("12-words", "coffee.42", { credentials: fake.credentials, rpId: RP_ID, prfSupported: true });
+    expect(fake.calls.create[0]!.publicKey!.authenticatorSelection?.authenticatorAttachment).toBe("platform");
+    expect(hintsOf(fake.calls.create[0])).toEqual(["client-device"]);
+  });
+
+  test("on a phone, the passkey is cross-platform, and every prompt of the creation goes to the QR code", async () => {
+    // PRF only on use: creation needs a second prompt, which must go to the phone too.
+    const fake = fakeAuthenticator({ prf: true, prfAtCreate: false });
+    const wallet = await createPasskeyWallet("24-words", "coffee.42", {
+      credentials: fake.credentials,
+      rpId: RP_ID,
+      prfSupported: true,
+      where: "phone",
+    });
+    expect(wallet.meta.secretSource).toBe("prf");
+    expect(fake.calls.create[0]!.publicKey!.authenticatorSelection?.authenticatorAttachment).toBe("cross-platform");
+    expect(hintsOf(fake.calls.create[0])).toEqual(["hybrid"]);
+    expect(hintsOf(fake.calls.get[0])).toEqual(["hybrid"]);
+  });
+
+  test("the user-ID fallback is made on the phone too", async () => {
+    const fake = fakeAuthenticator({ prf: false });
+    await createPasskeyWallet("12-words", "coffee.42", {
+      credentials: fake.credentials,
+      rpId: RP_ID,
+      prfSupported: true,
+      where: "phone",
+    });
+    expect(fake.calls.create).toHaveLength(2);
+    for (const call of fake.calls.create) expect(hintsOf(call)).toEqual(["hybrid"]);
+  });
+
+  test("a restore can go straight to the phone; otherwise the browser offers both", async () => {
+    const { fake } = await newWallet("12-words", { prf: false }, false);
+    await restorePasskeyWallet({ credentials: fake.credentials, rpId: RP_ID, where: "phone" });
+    expect(hintsOf(fake.calls.get.at(-1))).toEqual(["hybrid"]);
+    await restorePasskeyWallet({ credentials: fake.credentials, rpId: RP_ID });
+    expect(hintsOf(fake.calls.get.at(-1))).toBeUndefined();
+  });
+
+  test("unlocking lists the credential without transports, so the browser can offer a phone", async () => {
+    const { fake, wallet } = await newWallet("12-words", { prf: false }, false);
+    await unlockPasskeyWallet(wallet, { credentials: fake.credentials });
+    const request = fake.calls.get.at(-1)!.publicKey!;
+    expect(request.allowCredentials).toHaveLength(1);
+    expect(request.allowCredentials![0]!.transports).toBeUndefined();
+    expect(hintsOf(fake.calls.get.at(-1))).toBeUndefined();
+  });
+});

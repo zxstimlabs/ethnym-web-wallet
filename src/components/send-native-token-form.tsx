@@ -32,6 +32,7 @@ import { hasPassphrase, needsPassword } from "@/lib/wallet-meta";
 import { sessionPassphrase } from "@/lib/session-secrets";
 import { sessionWalletAtom } from "@/atoms/activeWalletAtom";
 import PassphraseField from "@/components/passphrase-field";
+import WalletUsernameField from "@/components/wallet-username-field";
 import { passphraseValidator } from "@/lib/passphrase-validator";
 import { recordActivity } from "@/lib/activity";
 import type { ActivityRecord } from "@/types/activity";
@@ -533,6 +534,7 @@ export default function SendNativeTokenForm() {
         </div>
         {!usesPasskey && (
         <div className="border-t-2 border-primary pt-4 border-dotted">
+          <WalletUsernameField name={activeWallet?.name} />
           <form.Field
             name="password"
             validators={{
@@ -549,6 +551,7 @@ export default function SendNativeTokenForm() {
                   onChange={(e) => field.handleChange(e.target.value)}
                   className="rounded-none border-primary text-base"
                   type="password"
+                  autoComplete="current-password"
                   placeholder="Password"
                   required
                 />

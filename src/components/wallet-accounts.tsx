@@ -11,17 +11,21 @@ import {
   canAddAccounts,
   canOpenHiddenWallet,
   openHiddenWallet,
+  passkeyWalletAccount,
   sharesSecret,
 } from "@/lib/ethnym-wallet";
 import { shamirWalletAccount } from "@/lib/shamir-wallet";
 import {
   isPasskeyWallet,
   isShamirWallet,
+  sessionWalletKind,
   walletAccountIndex,
   walletLabel,
   walletSecretType,
 } from "@/lib/wallet-meta";
 import type { Wallet } from "@/types/wallet";
+import { unsavedSecretInputProps } from "@/lib/secret-input";
+import WalletUsernameField from "@/components/wallet-username-field";
 
 /** A readable reason a wallet couldn't be opened. */
 function errorMessage(error: unknown): string {
@@ -43,17 +47,33 @@ const nextFrame = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** A wallet open for the session: what it is, its account, and a button to close it. */
 function SessionWalletPanel({ wallet }: { wallet: Wallet }) {
   const openSession = useSetAtom(openSessionWalletAtom);
+  const [switching, setSwitching] = useState(false);
+  const [status, setStatus] = useState<Status>(null);
   const index = walletAccountIndex(wallet) ?? 0;
+  // A Shamir wallet's master secret is in memory; a passkey phrase wallet asks for the passkey.
+  const canSwitch =
+    isShamirWallet(wallet) || (isPasskeyWallet(wallet) && walletSecretType(wallet) === "secret-phrase");
+
+  async function switchTo(next: number) {
+    setStatus(null);
+    setSwitching(true);
+    try {
+      if (isShamirWallet(wallet)) openSession(shamirWalletAccount(wallet, next));
+      else if (isPasskeyWallet(wallet)) openSession(await passkeyWalletAccount(wallet, next));
+    } catch (error) {
+      setStatus({ ok: false, text: errorMessage(error) });
+    } finally {
+      setSwitching(false);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-2">
-      <h2 className="text-md text-muted-foreground">
-        {isShamirWallet(wallet) ? "A Shamir wallet" : "A hidden wallet"} is open for this session
-      </h2>
+      <h2 className="text-md text-muted-foreground">{sessionWalletKind(wallet)} open for this session</h2>
       <p className="text-xs text-muted-foreground">
         Nothing about it is saved on this device, so its accounts aren't either.{" "}
-        {isShamirWallet(wallet)
-          ? "Move between its accounts here."
+        {canSwitch
+          ? `Move between its accounts here${isPasskeyWallet(wallet) ? "; each move asks for the passkey" : ""}.`
           : "For another account's hidden wallet, select that account and open its hidden wallet with the same passphrase."}
       </p>
       <div className="flex flex-col gap-0.5 border border-primary p-2">
@@ -61,14 +81,14 @@ function SessionWalletPanel({ wallet }: { wallet: Wallet }) {
         <span className="text-xs font-mono break-all text-muted-foreground">{wallet.address}</span>
       </div>
       <div className="flex flex-row flex-wrap gap-2">
-        {isShamirWallet(wallet) && (
+        {canSwitch && (
           <>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              disabled={index === 0}
-              onClick={() => openSession(shamirWalletAccount(wallet, index - 1))}
+              disabled={index === 0 || switching}
+              onClick={() => void switchTo(index - 1)}
               className="rounded-none hover:cursor-pointer"
             >
               Previous account
@@ -77,10 +97,11 @@ function SessionWalletPanel({ wallet }: { wallet: Wallet }) {
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => openSession(shamirWalletAccount(wallet, index + 1))}
+              disabled={switching}
+              onClick={() => void switchTo(index + 1)}
               className="rounded-none hover:cursor-pointer"
             >
-              Next account
+              {switching ? <Loader2 className="w-4 h-4 animate-spin" /> : "Next account"}
             </Button>
           </>
         )}
@@ -88,6 +109,7 @@ function SessionWalletPanel({ wallet }: { wallet: Wallet }) {
           Close
         </Button>
       </div>
+      <StatusLine status={status} />
     </div>
   );
 }
@@ -137,27 +159,27 @@ function HiddenWalletOpener({ wallet }: { wallet: Wallet }) {
         wallet, so a typo opens an empty one; check the address before you receive funds.
       </p>
       {!usesPasskey && (
-        <Input
-          type="password"
-          aria-label="Wallet password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="rounded-none border-primary text-base"
-        />
+        <>
+          <WalletUsernameField name={wallet.name} />
+          <Input
+            type="password"
+            autoComplete="current-password"
+            aria-label="Wallet password"
+            placeholder="Password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="rounded-none border-primary text-base"
+          />
+        </>
       )}
       <InputGroup className="border-primary">
         <InputGroupInput
-          type={show ? "text" : "password"}
+          {...unsavedSecretInputProps(show)}
           aria-label="Passphrase"
           placeholder="Passphrase"
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
           className="text-base"
-          autoComplete="off"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
         />
         <InputGroupAddon align="inline-end">
           <InputGroupButton
@@ -277,14 +299,18 @@ export default function WalletAccounts() {
           }}
         >
           {!usesPasskey && (
-            <Input
-              type="password"
-              aria-label="Password"
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="rounded-none border-primary text-base"
-            />
+            <>
+              <WalletUsernameField name={activeWallet.name} />
+              <Input
+                type="password"
+                autoComplete="current-password"
+                aria-label="Password"
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="rounded-none border-primary text-base"
+              />
+            </>
           )}
           <Button
             type="submit"

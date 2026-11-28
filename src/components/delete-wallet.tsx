@@ -9,6 +9,7 @@ import type { AnyFieldApi } from "@tanstack/react-form";
 import { Input } from "@/components/ui/input";
 import { Loader2 } from "lucide-react";
 import { checkWalletAccess } from "@/lib/ethnym-wallet";
+import WalletUsernameField from "@/components/wallet-username-field";
 import { isPasskeyWallet, walletLabel } from "@/lib/wallet-meta";
 
 
@@ -81,6 +82,7 @@ export default function DeleteWallet() {
         <div className="flex flex-col gap-2">
           {!usesPasskey && (
           <>
+          <WalletUsernameField name={activeWallet?.name} />
           <div className="flex flex-row gap-2 items-start">
             <div className="w-6 h-6 bg-primary text-secondary flex items-center justify-center">
               1
@@ -103,6 +105,7 @@ export default function DeleteWallet() {
                   onChange={(e) => field.handleChange(e.target.value)}
                   type="password"
                   placeholder="Password"
+                  autoComplete="current-password"
                   className="rounded-none border-primary text-base"
                   required
                 />

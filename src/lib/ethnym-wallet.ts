@@ -289,6 +289,20 @@ export async function openHiddenWallet(wallet: Wallet, password: string, passphr
   return hidden;
 }
 
+/**
+ * A passkey phrase wallet open for the session, on another account (0 is the
+ * first). Prompts for the passkey, which may be on a phone. Nothing is saved,
+ * and a hidden wallet keeps its passphrase.
+ */
+export async function passkeyWalletAccount(wallet: PasskeyWallet, index: number): Promise<PasskeyWallet> {
+  const passphrase = sessionPassphrase(wallet.id);
+  const secret = await revealPasskeyWalletSecret(wallet, { passphrase });
+  if (secret.type !== "secret-phrase") throw new Error("A private key has exactly one account.");
+  const path = accountPath(index);
+  const address = secretToAccount(secret, path, passphrase).address;
+  return { ...wallet, meta: { ...wallet.meta, path }, address };
+}
+
 // ── More accounts ────────────────────────────────────────────────────────────
 //
 // A secret phrase has many accounts, one per path m/44'/60'/0'/0/n. Each

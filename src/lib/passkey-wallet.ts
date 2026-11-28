@@ -180,12 +180,25 @@ function randomSecret(kind: PasskeyWalletKind): Uint8Array<ArrayBuffer> {
 /** The part of navigator.credentials this module uses. Tests pass a fake. */
 export type PasskeyCredentials = Pick<CredentialsContainer, "create" | "get">;
 
+/**
+ * Where a passkey is: in this device's password manager, or on a phone nearby,
+ * which the browser reaches by showing a QR code to scan (WebAuthn's "hybrid"
+ * transport, over Bluetooth).
+ */
+export type PasskeyLocation = "this-device" | "phone";
+
 export type PasskeyOptions = {
   credentials?: PasskeyCredentials;
   /** The relying party. Defaults to passkeyRpId(). */
   rpId?: string;
   /** Skips predictPrfSupport(). */
   prfSupported?: boolean;
+  /**
+   * Where the passkey is. A new passkey goes on this device unless it's
+   * "phone". A prompt without it lets the browser offer both, and "phone" goes
+   * straight to the QR code.
+   */
+  where?: PasskeyLocation;
 };
 
 /**
@@ -242,6 +255,7 @@ async function registerPasskey(
   credentials: PasskeyCredentials,
   rpId: string,
   user: PasskeyUserId,
+  where: PasskeyLocation = "this-device",
 ): Promise<PublicKeyCredential> {
   const credential = (await credentials.create({
     publicKey: {
@@ -253,11 +267,15 @@ async function registerPasskey(
         { type: "public-key", alg: -257 },
       ],
       authenticatorSelection: {
-        authenticatorAttachment: "platform",
+        // A phone is a "cross-platform" authenticator: "platform" alone makes Chrome hide the QR code.
+        authenticatorAttachment: where === "phone" ? "cross-platform" : "platform",
         residentKey: "required",
         requireResidentKey: true,
         userVerification: "required",
       },
+      // Browsers that know hints (Chrome 128+) go straight to the right dialog; others ignore them.
+      // TypeScript's DOM types only have hints on the JSON forms of these options, hence the spread.
+      ...{ hints: where === "phone" ? ["hybrid"] : ["client-device"] },
       extensions: prfExtension(user.source === "prf"),
     },
   })) as PublicKeyCredential | null;
@@ -274,6 +292,7 @@ async function assertPasskey(
   rpId: string,
   credentialId: Uint8Array | undefined,
   usePrf: boolean,
+  where?: PasskeyLocation,
 ): Promise<PublicKeyCredential> {
   const assertion = (await credentials.get({
     publicKey: {
@@ -283,6 +302,8 @@ async function assertPasskey(
         ? [{ type: "public-key", id: credentialId as Uint8Array<ArrayBuffer> }]
         : [],
       userVerification: "required",
+      // No transports are listed, so the browser can always offer a phone; "phone" skips to its QR code.
+      ...(where === "phone" ? { hints: ["hybrid"] } : {}),
       extensions: prfExtension(usePrf),
     },
   })) as PublicKeyCredential | null;
@@ -345,10 +366,11 @@ async function createPrfWallet(
   name: string,
   credentials: PasskeyCredentials,
   rpId: string,
+  where: PasskeyLocation,
 ): Promise<PasskeyWallet | undefined> {
   // The user ID's random bytes go unused in a PRF wallet.
   const random = crypto.getRandomValues(new Uint8Array(SECRET_LENGTH));
-  const credential = await registerPasskey(credentials, rpId, { source: "prf", kind, random, name });
+  const credential = await registerPasskey(credentials, rpId, { source: "prf", kind, random, name }, where);
 
   let secret: Uint8Array | undefined;
   try {
@@ -356,7 +378,7 @@ async function createPrfWallet(
     // on the next use, which costs a second Face ID prompt.
     secret = prfOutput(credential);
     if (!secret && credential.getClientExtensionResults().prf?.enabled === true) {
-      secret = prfOutput(await assertPasskey(credentials, rpId, new Uint8Array(credential.rawId), true));
+      secret = prfOutput(await assertPasskey(credentials, rpId, new Uint8Array(credential.rawId), true, where));
     }
   } catch (error) {
     await forgetPasskey(rpId, credential.rawId);
@@ -375,6 +397,7 @@ async function createPrfWallet(
  * the passkey supports it, otherwise from random bytes in its user ID. If PRF
  * was predicted but the passkey doesn't support it, the passkey is created
  * again as a user-ID wallet (one more prompt) and the first one is dropped.
+ * With `where: "phone"`, the passkey is made on a phone through a QR code.
  */
 export async function createPasskeyWallet(
   kind: PasskeyWalletKind,
@@ -384,28 +407,32 @@ export async function createPasskeyWallet(
   if (!isPasskeyWalletName(name)) throw new Error(`"${name}" isn't a valid passkey wallet name.`);
   const credentials = options.credentials ?? navigator.credentials;
   const rpId = options.rpId ?? passkeyRpId();
+  const where = options.where ?? "this-device";
 
+  // This browser's PRF support predicts a phone's poorly, but creation confirms it either way.
   if (options.prfSupported ?? (await predictPrfSupport())) {
-    const wallet = await createPrfWallet(kind, name, credentials, rpId);
+    const wallet = await createPrfWallet(kind, name, credentials, rpId, where);
     if (wallet) return wallet;
   }
 
   const secret = randomSecret(kind);
-  const credential = await registerPasskey(credentials, rpId, { source: "user-id", kind, random: secret, name });
+  const credential = await registerPasskey(credentials, rpId, { source: "user-id", kind, random: secret, name }, where);
   return passkeyWalletRecord(kind, "user-id", rpId, credential, name, secret);
 }
 
 /**
  * Restores a passkey wallet from the passkey alone, after this browser's
- * storage was cleared or on a new device with synced passkeys. The user picks
- * one of this site's passkeys; its user ID gives the kind, secret source and
- * name, and its PRF output (or user ID) gives the secret and so the address.
+ * storage was cleared, on a new device with synced passkeys, or on any
+ * computer from a phone's passkey (`where: "phone"` goes straight to the QR
+ * code). The user picks one of this site's passkeys; its user ID gives the
+ * kind, secret source and name, and its PRF output (or user ID) gives the
+ * secret and so the address.
  */
 export async function restorePasskeyWallet(options: PasskeyOptions = {}): Promise<PasskeyWallet> {
   const credentials = options.credentials ?? navigator.credentials;
   const rpId = options.rpId ?? passkeyRpId();
   // The secret source is only known once the user ID is read, so always ask for PRF.
-  const assertion = await assertPasskey(credentials, rpId, undefined, true);
+  const assertion = await assertPasskey(credentials, rpId, undefined, true, options.where);
 
   const userHandle = (assertion.response as AuthenticatorAssertionResponse).userHandle;
   if (!userHandle) throw new Error("This passkey doesn't hold an ETHnym wallet.");
@@ -434,6 +461,7 @@ async function unlock(wallet: PasskeyWallet, options: PasskeyUnlockOptions) {
     meta.rpId,
     Bytes.fromHex(meta.credentialId),
     meta.secretSource === "prf",
+    options.where,
   );
 
   const userHandle = (assertion.response as AuthenticatorAssertionResponse).userHandle;

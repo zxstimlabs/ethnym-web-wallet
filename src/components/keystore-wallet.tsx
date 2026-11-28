@@ -120,6 +120,7 @@ export default function KeystoreWallet() {
                         onChange={(e) => field.handleChange(e.target.value)}
                         type="text"
                         placeholder="Wallet name"
+                        autoComplete="username"
                         className="rounded-none border-primary text-base"
                         required
                       />
@@ -143,6 +144,7 @@ export default function KeystoreWallet() {
                         onChange={(e) => field.handleChange(e.target.value)}
                         type="password"
                         placeholder="Strong password"
+                        autoComplete="new-password"
                         className="rounded-none border-primary text-base"
                         required
                       />
@@ -170,6 +172,10 @@ export default function KeystoreWallet() {
                         onChange={(e) => field.handleChange(e.target.value)}
                         type="text"
                         placeholder="Secret phrase or private key"
+                        autoComplete="off"
+                        data-1p-ignore="true"
+                        data-lpignore="true"
+                        data-bwignore="true"
                         className="rounded-none border-primary text-base"
                         required
                       />
@@ -301,6 +307,7 @@ export default function KeystoreWallet() {
                         onChange={(e) => field.handleChange(e.target.value)}
                         type="password"
                         placeholder="Password"
+                        autoComplete="current-password"
                         className="rounded-none border-primary"
                         required
                       />

@@ -133,6 +133,14 @@ export function walletLabel(wallet: Wallet): string {
   return hasPassphrase(wallet) ? `${label} · Hidden` : label;
 }
 
+/** What kind of wallet a session wallet is, for saying what's open: "Hidden wallet", "Shamir wallet"… */
+export function sessionWalletKind(wallet: Wallet): string {
+  if (hasPassphrase(wallet)) return "Hidden wallet";
+  if (isShamirWallet(wallet)) return "Shamir wallet";
+  if (isPasskeyWallet(wallet)) return "Passkey wallet";
+  return "Wallet";
+}
+
 /**
  * Compares a record with the version this app knows. An "outdated" record can
  * be upgraded; a "newer" one was saved by a newer app, or has a type this app

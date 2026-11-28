@@ -201,9 +201,15 @@ devices can still pick the same name, and the address stays the real identifier.
 1. **Predict PRF.** `PublicKeyCredential.getClientCapabilities()["extension:prf"]` says whether the
    browser supports PRF, but not whether the password manager does. A browser without
    `getClientCapabilities()` gets a PRF attempt.
-2. **Create the passkey:** a platform authenticator, a discoverable credential
-   (`residentKey: "required"`), `userVerification: "required"`, and the PRF extension when it was
-   predicted. The user ID's source byte records the prediction.
+2. **Create the passkey:** a discoverable credential (`residentKey: "required"`),
+   `userVerification: "required"`, and the PRF extension when it was predicted. The user ID's
+   source byte records the prediction. The user picks where it goes:
+   - **This device:** `authenticatorAttachment: "platform"` and `hints: ["client-device"]`.
+   - **A phone:** `authenticatorAttachment: "cross-platform"` and `hints: ["hybrid"]`, so the
+     browser shows a QR code to scan (WebAuthn's hybrid transport, over Bluetooth). `"platform"`
+     would make Chrome hide it. The passkey stays on the phone, and using the wallet on the
+     computer shows the QR code again. Every prompt of the creation, including the ones below,
+     goes to the phone.
 3. **Confirm PRF.** Some password managers return the PRF output at creation; otherwise one
    assertion right after creation gets it, which is a second prompt. If the passkey has no PRF,
    ask the password manager to drop it (WebAuthn Signal API, `signalUnknownCredential`) and create
@@ -213,7 +219,8 @@ devices can still pick the same name, and the address stays the real identifier.
 #### Unlocking
 
 Every payment or reveal asks for the passkey with `userVerification: "required"` and, for PRF
-wallets, the PRF extension. The user ID's kind and source must match the record, and the account
+wallets, the PRF extension. The request lists the credential without `transports`, so the browser
+can always offer a phone's QR code when the passkey isn't on this device. The user ID's kind and source must match the record, and the account
 derived from the secret must have the record's address.
 
 #### Restoring
@@ -223,7 +230,9 @@ empty `allowCredentials` lets the user pick one of the relying party's passkeys.
 for PRF, because the secret source is only known once the user ID is read. The credential ID,
 user ID and PRF output give the kind, source, secret, name and address, so nothing needs typing.
 A restore gives the passkey's first account; the user adds any others again, and they come back
-with the same addresses. A restored record gets a new `id`; an app that already has a record with
+with the same addresses. Apps offer to go straight to a phone (`hints: ["hybrid"]`), and to open
+the wallet [for the session only](#session-wallets) instead of saving it, for a computer that
+isn't the user's. A restored record gets a new `id`; an app that already has a record with
 the same `credentialId` and `address` keeps that one instead.
 
 #### Renaming (planned)
@@ -233,15 +242,16 @@ shows (Signal API, `signalCurrentUserDetails`, where supported) and, where the p
 supports it, a copy in the passkey's `largeBlob`. A restore uses the `largeBlob` name if there is
 one, otherwise the name in the user ID.
 
-### Keystores without wallet metadata
+#### Keystores without wallet metadata
 
 A v3 keystore with no `meta`, such as one exported from another Ethereum wallet, holds a private
 key when its plaintext is exactly 32 bytes, and a secret phrase otherwise.
 
 ## Session wallets
 
-Two kinds of wallet are opened for a session and **never saved**: not in the wallet list, the
-selected wallet, activity history, backups or anything else on the device. Their records exist
+Three kinds of wallet are opened for a session and **never saved**: hidden wallets, Shamir
+wallets, and passkey wallets restored "just for this session". Nothing about them goes in the
+wallet list, the selected wallet, activity history, backups or anything else on the device. Their records exist
 only in memory, their secrets (a passphrase, a master secret) are kept apart from the records in
 memory, and closing the wallet or the page forgets them. That's what makes them deniable: the
 device shows no sign they exist.
@@ -252,7 +262,9 @@ device shows no sign they exist.
   forgotten.
 - **Signing** uses the remembered secret: a hidden wallet still asks for the saved wallet's
   password or passkey, as that wallet does; a Shamir wallet asks for nothing more, since its
-  shares were just combined.
+  shares were just combined; a passkey wallet asks for its passkey, as always.
+- **Accounts** of a Shamir or passkey phrase wallet can be switched in the session (a passkey
+  wallet asks for the passkey each time); they aren't saved either.
 
 ### Hidden wallets
 
@@ -268,6 +280,10 @@ the saved record.
 - **In memory,** the record is a copy of the saved one with a new `id`, `hasPassphrase: true`
   and the hidden account's `address`. The passphrase is kept apart from it.
 - **Revealing the secret phrase** shows only the phrase; the passphrase isn't part of it.
+- **Password managers never see the passphrase:** its input isn't a password field (a masked
+  text field, marked for managers to ignore), so no manager offers to save it. The saved
+  wallet's password field is marked `current-password`, with the wallet's name as a hidden
+  `username`, so managers fill that password and nothing else.
 
 ### `shamir-shares` (Shamir wallets)
 

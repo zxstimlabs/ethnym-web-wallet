@@ -151,6 +151,7 @@ function ExportBackup() {
                   onChange={(e) => field.handleChange(e.target.value)}
                   type={showPassword ? "text" : "password"}
                   placeholder="Backup password"
+                  autoComplete="new-password"
                   className="text-base"
                   required
                 />

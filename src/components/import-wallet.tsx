@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 // import { useAtomValue } from "jotai";
-import { useAtom } from "jotai";
+import { useAtom, useSetAtom } from "jotai";
+import { openSessionWalletAtom } from "@/atoms/activeWalletAtom";
 import type { WalletKeystore } from "@/types/wallet";
 import { importWallet, looksLikePrivateKey, parsePrivateKey } from "@/lib/ethnym-wallet";
-import { isPasskeySupported, restorePasskeyWallet } from "@/lib/passkey-wallet";
+import { isPasskeySupported, restorePasskeyWallet, type PasskeyLocation } from "@/lib/passkey-wallet";
 import { isPasskeyWallet } from "@/lib/wallet-meta";
 // import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { Textarea } from "@/components/ui/textarea";
@@ -29,18 +30,22 @@ export default function ImportWallet() {
   const passkeySupported = isPasskeySupported();
   const [restoring, setRestoring] = useState(false);
   const [restoreStatus, setRestoreStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  // On a computer that isn't yours, a restored wallet can be used for the session and not saved.
+  const [restoreKeep, setRestoreKeep] = useState<"save" | "session">("save");
+  const openSession = useSetAtom(openSessionWalletAtom);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedKeystore, setSelectedKeystore] = useState<WalletKeystore | WalletKeystore[] | null>(
     null
   );
   const [pastedKeystore, setPastedKeystore] = useState<string | null>(null);
 
-  // rebuild a passkey wallet from a passkey the user picks
-  async function handleRestorePasskey() {
+  // Rebuild a passkey wallet from a passkey the user picks: on this device, or
+  // on a phone through a QR code ("phone" goes straight to the QR code).
+  async function handleRestorePasskey(where?: PasskeyLocation) {
     setRestoreStatus(null);
     setRestoring(true);
     try {
-      const restored = await restorePasskeyWallet();
+      const restored = await restorePasskeyWallet({ where });
       // A restore gives the passkey's first account; any others are added again from Accounts.
       const existing = wallets.find(
         (wallet) =>
@@ -50,6 +55,14 @@ export default function ImportWallet() {
       );
       if (existing) {
         setRestoreStatus({ ok: true, text: `${existing.name} is already in this browser.` });
+        return;
+      }
+      if (restoreKeep === "session") {
+        openSession(restored);
+        setRestoreStatus({
+          ok: true,
+          text: `Opened ${restored.name} for this session. Nothing is saved here: it's forgotten when you close it or leave the page.`,
+        });
         return;
       }
       setWallets((prevWallets) => [...prevWallets, restored]);
@@ -127,17 +140,54 @@ export default function ImportWallet() {
         </h3>
         <p className="text-xs text-muted-foreground">
           {passkeySupported
-            ? "Pick one of your ETHnym passkeys. Use this after clearing this browser, or on a new device where your passkeys have synced."
+            ? "Pick one of your ETHnym passkeys, on this device or on your phone through a QR code. Use this after clearing this browser, on a new device, or on a computer without your password manager."
             : "This browser doesn't support passkeys."}
         </p>
-        <Button
-          onClick={handleRestorePasskey}
-          disabled={!passkeySupported || restoring}
-          size="sm"
-          className="w-fit rounded-none hover:cursor-pointer"
-        >
-          {restoring ? <Loader2 className="w-4 h-4 animate-spin" /> : "Restore"}
-        </Button>
+        <div className="flex flex-row flex-wrap gap-2" role="group" aria-label="Keep the wallet">
+          {(
+            [
+              ["save", "Save in this browser"],
+              ["session", "Just for this session"],
+            ] as const
+          ).map(([keep, label]) => (
+            <Button
+              key={keep}
+              type="button"
+              size="sm"
+              variant={restoreKeep === keep ? "default" : "outline"}
+              aria-pressed={restoreKeep === keep}
+              onClick={() => setRestoreKeep(keep)}
+              className="hover:cursor-pointer rounded-none"
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {restoreKeep === "session" && (
+          <p className="text-xs text-muted-foreground">
+            Nothing is saved on this computer: the wallet is forgotten when you close it or leave the page. Each send asks
+            for the passkey again.
+          </p>
+        )}
+        <div className="flex flex-row flex-wrap gap-2">
+          <Button
+            onClick={() => void handleRestorePasskey()}
+            disabled={!passkeySupported || restoring}
+            size="sm"
+            className="w-fit rounded-none hover:cursor-pointer"
+          >
+            {restoring ? <Loader2 className="w-4 h-4 animate-spin" /> : "Restore"}
+          </Button>
+          <Button
+            onClick={() => void handleRestorePasskey("phone")}
+            disabled={!passkeySupported || restoring}
+            size="sm"
+            variant="outline"
+            className="w-fit rounded-none hover:cursor-pointer"
+          >
+            Use my phone
+          </Button>
+        </div>
         {restoreStatus && (
           <p className={`text-xs ${restoreStatus.ok ? "text-green-500" : "text-red-400"}`}>{restoreStatus.text}</p>
         )}
@@ -213,6 +263,7 @@ export default function ImportWallet() {
                     onChange={(e) => field.handleChange(e.target.value)}
                     type="text"
                     placeholder="Wallet name"
+                    autoComplete="username"
                     className="rounded-none border-primary text-base"
                     required
                   />
@@ -236,6 +287,7 @@ export default function ImportWallet() {
                     onChange={(e) => field.handleChange(e.target.value)}
                     type="password"
                     placeholder="Strong password"
+                    autoComplete="new-password"
                     className="rounded-none border-primary text-base"
                     required
                   />
@@ -263,6 +315,10 @@ export default function ImportWallet() {
                     className="rounded-none border-primary text-base"
                     onChange={(e) => field.handleChange(e.target.value)}
                     placeholder="Enter your secret phrase or private key here"
+                    autoComplete="off"
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
                     required
                   />
                   <SecretPhraseFieldInfo field={field} />

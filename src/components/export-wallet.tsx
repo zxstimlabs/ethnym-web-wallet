@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { revealWalletSecret, secretToString } from "@/lib/ethnym-wallet";
 import { hasPassphrase, isPasskeyWallet, isShamirWallet, walletAccountIndex, walletSecretType } from "@/lib/wallet-meta";
 import CopyButton from "@/components/copy-button";
+import WalletUsernameField from "@/components/wallet-username-field";
 
 export default function ExportWallet() {
   const wallets = useAtomValue<Array<Wallet>>(walletsAtom);
@@ -83,7 +84,7 @@ export default function ExportWallet() {
           {!activeWallet
             ? "Select a wallet to download the backup keystore"
             : session
-              ? "This wallet is open for this session only, so it has no file to download. That's what keeps it hidden"
+              ? "This wallet is open for this session only, so it has no file to download, and nothing about it is saved here"
               : usesPasskey
               ? "Download the current wallet's record. Its secret stays in the passkey, so reveal it below to back it up"
               : `Download backup keystore for the current wallet`}
@@ -125,6 +126,7 @@ export default function ExportWallet() {
           }}
         >
           <div className="flex flex-col gap-2">
+            {!usesPasskey && <WalletUsernameField name={activeWallet?.name} />}
             {!usesPasskey && (
             <exportActiveWalletForm.Field
               name="password"
@@ -143,6 +145,7 @@ export default function ExportWallet() {
                       onChange={(e) => field.handleChange(e.target.value)}
                       type={showPassword ? "text" : "password"}
                       placeholder="Password"
+                      autoComplete="current-password"
                       className="text-base"
                       required
                     />

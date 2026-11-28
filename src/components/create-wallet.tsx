@@ -33,6 +33,7 @@ import {
   normalizeHandle,
   pickWalletName,
   randomSuffix,
+  type PasskeyLocation,
 } from "@/lib/passkey-wallet";
 
 /** How a new wallet is kept: encrypted with a password, in a passkey, or split into Shamir shares and not kept. */
@@ -61,6 +62,11 @@ const RANDOMNESS: { randomness: Randomness; label: string }[] = [
 
 const NO_PATTERN: VanityPattern = { prefix: "", suffix: "" };
 
+const PASSKEY_LOCATIONS: { where: PasskeyLocation; label: string }[] = [
+  { where: "this-device", label: "This device" },
+  { where: "phone", label: "My phone" },
+];
+
 const DICE: { die: Die; label: string }[] = [
   { die: "d6", label: "Six-sided" },
   { die: "d16", label: "16-sided (hex)" },
@@ -81,6 +87,8 @@ export default function CreateWallet() {
   const [kind, setKind] = useState<NewWalletKind>("12-words");
   const [protection, setProtection] = useState<Protection>("password");
   const [suffix, setSuffix] = useState(randomSuffix);
+  // Where a new passkey goes: this device's password manager, or a phone through a QR code.
+  const [passkeyWhere, setPasskeyWhere] = useState<PasskeyLocation>("this-device");
   const [createError, setCreateError] = useState<string | null>(null);
   const [randomness, setRandomness] = useState<Randomness>("browser");
   const [die, setDie] = useState<Die>("d6");
@@ -140,7 +148,7 @@ export default function CreateWallet() {
       return;
     }
     try {
-      const wallet = await createPasskeyWallet(kind, name);
+      const wallet = await createPasskeyWallet(kind, name, { where: passkeyWhere });
       setWallets((prevWallets) => [...prevWallets, wallet]);
       // Ask the browser not to evict this site's storage when space runs low.
       void navigator.storage?.persist?.();
@@ -275,6 +283,32 @@ export default function CreateWallet() {
           </Button>
         ))}
       </div>
+      {usesPasskey && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-row flex-wrap gap-2" role="group" aria-label="Passkey on">
+            {PASSKEY_LOCATIONS.map((option) => (
+              <Button
+                key={option.where}
+                type="button"
+                size="sm"
+                variant={passkeyWhere === option.where ? "default" : "outline"}
+                aria-pressed={passkeyWhere === option.where}
+                onClick={() => setPasskeyWhere(option.where)}
+                className="hover:cursor-pointer rounded-none"
+              >
+                {option.label}
+              </Button>
+            ))}
+          </div>
+          {passkeyWhere === "phone" && (
+            <p className="text-xs text-muted-foreground">
+              Your browser shows a QR code: scan it with your phone's camera, with Bluetooth on and the phone nearby.
+              The passkey stays on the phone, so using the wallet on this computer shows the QR code again. Handy on a
+              computer without your password manager.
+            </p>
+          )}
+        </div>
+      )}
       {!usesPasskey && (
         <div className="flex flex-row flex-wrap gap-2" role="group" aria-label="Randomness">
           {RANDOMNESS.filter((option) => option.randomness !== "vanity" || kind === "private-key").map((option) => (
@@ -356,6 +390,7 @@ export default function CreateWallet() {
                       type="text"
                       placeholder="Wallet name"
                       className="text-base font-mono"
+                      autoComplete="off"
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
@@ -393,6 +428,7 @@ export default function CreateWallet() {
                     onChange={(e) => field.handleChange(e.target.value)}
                     type="text"
                     placeholder="Wallet name"
+                    autoComplete="username"
                     className="rounded-none border-primary text-base"
                     required
                   />
@@ -419,6 +455,7 @@ export default function CreateWallet() {
                       onChange={(e) => field.handleChange(e.target.value)}
                       type={showPassword ? "text" : "password"}
                       placeholder="Strong password"
+                      autoComplete="new-password"
                       className="text-base"
                       required
                     />

@@ -20,7 +20,7 @@ import DeleteWallet from "@/components/delete-wallet";
 import ImportWallet from "@/components/import-wallet";
 import MigrationWalletStorage from "@/components/migration-wallet-storage";
 import WalletAccounts from "@/components/wallet-accounts";
-import { isShamirWallet, walletLabel } from "@/lib/wallet-meta";
+import { sessionWalletKind, walletLabel } from "@/lib/wallet-meta";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -94,8 +94,8 @@ export default function ManageWallet() {
           {session && (
             <div className="flex flex-row flex-wrap items-center justify-between gap-2 border border-dotted border-primary p-2">
               <p className="text-xs">
-                {isShamirWallet(session) ? "Shamir wallet" : "Hidden wallet"} open for this session. Nothing about it
-                is saved: it's forgotten when you close it or leave the page.
+                {sessionWalletKind(session)} open for this session. Nothing about it is saved: it's forgotten when
+                you close it or leave the page.
               </p>
               <Button
                 type="button"

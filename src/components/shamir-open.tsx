@@ -10,6 +10,7 @@ import { passphraseError, shareProgress, type ShareProgress } from "@/lib/slip39
 import { addedShareLabel, extractShares } from "@/lib/shamir-share-text";
 import { openShamirWallet } from "@/lib/shamir-wallet";
 import { walletLabel } from "@/lib/wallet-meta";
+import { unsavedSecretInputProps } from "@/lib/secret-input";
 
 /** The first share in scanned text, or null to keep scanning. */
 function scannedShare(raw: string): string | null {
@@ -84,6 +85,10 @@ export default function ShamirOpen() {
       <InputGroup className="border-primary">
         <InputGroupTextarea
           aria-label="Shares"
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
           placeholder="Type or paste shares, one per line"
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -182,16 +187,12 @@ export default function ShamirOpen() {
             className="rounded-none border-primary text-base"
           />
           <Input
-            type="password"
+            {...unsavedSecretInputProps(false)}
             aria-label="Passphrase"
             placeholder="Passphrase (optional)"
             value={passphrase}
             onChange={(e) => setPassphrase(e.target.value)}
             className="rounded-none border-primary text-base"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
           />
           <p className={`text-xs ${badPassphrase ? "text-red-400" : "text-muted-foreground"}`}>
             {badPassphrase ??
