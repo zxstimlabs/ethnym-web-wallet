@@ -5,9 +5,18 @@ import { describe, test, expect } from "vitest";
 import {
   WALLET_VERSION,
   DEFAULT_DERIVATION_PATH,
+  accountPath,
+  hasPassphrase,
+  isShamirWallet,
+  needsPassword,
+  pathAccountIndex,
   privateKeyMeta,
   secretPhraseMeta,
+  walletAccountIndex,
+  walletLabel,
+  walletPath,
   walletRecordStatus,
+  walletSecretType,
   walletType,
   upgradeWalletRecord,
 } from "@/lib/wallet-meta";
@@ -137,5 +146,77 @@ describe("upgradeWalletRecord", () => {
   test("does not modify the original record", () => {
     upgradeWalletRecord(LEGACY_WEB);
     expect(LEGACY_WEB.meta).toHaveProperty("umVersion", "0.0.1");
+  });
+});
+
+describe("accounts", () => {
+  test("account n is on m/44'/60'/0'/0/n, the first being the default path", () => {
+    expect(accountPath(0)).toBe(DEFAULT_DERIVATION_PATH);
+    expect(accountPath(4)).toBe("m/44'/60'/0'/0/4");
+    expect(pathAccountIndex("m/44'/60'/0'/0/4")).toBe(4);
+  });
+
+  test("other paths have no account index", () => {
+    expect(pathAccountIndex("m/44'/60'/1'/0/0")).toBeUndefined();
+    expect(pathAccountIndex("m/44'/60'/0'/0/01")).toBeUndefined();
+    expect(pathAccountIndex("m/44'/60'/0'/0/1'")).toBeUndefined();
+  });
+
+  test("the first account shows the name alone, the others their number", () => {
+    expect(walletLabel(record(secretPhraseMeta()))).toBe("Main");
+    expect(walletLabel(record(secretPhraseMeta({ path: accountPath(1) })))).toBe("Main · Account 2");
+    expect(walletLabel(record(privateKeyMeta()))).toBe("Main");
+    expect(walletLabel(record({ ...secretPhraseMeta(), path: "m/44'/60'/3'/0/0" }))).toBe("Main");
+    expect(walletLabel(LEGACY_WEB)).toBe("Main");
+  });
+
+  test("a wallet's path: the record's, the default for legacy records, none for a private key", () => {
+    expect(walletPath(record(secretPhraseMeta({ path: accountPath(2) })))).toBe(accountPath(2));
+    expect(walletPath(LEGACY_WEB)).toBe(DEFAULT_DERIVATION_PATH);
+    expect(walletPath(record(privateKeyMeta()))).toBeUndefined();
+    expect(walletAccountIndex(record(privateKeyMeta()))).toBeUndefined();
+  });
+});
+
+describe("passphrase", () => {
+  test("only a record that says so has one", () => {
+    expect(hasPassphrase(record(secretPhraseMeta({ hasPassphrase: true })))).toBe(true);
+    expect(hasPassphrase(record(secretPhraseMeta()))).toBe(false);
+    expect(hasPassphrase(record(privateKeyMeta()))).toBe(false);
+    expect(hasPassphrase(LEGACY_WEB)).toBe(false);
+  });
+
+  test("a hidden wallet's label says so", () => {
+    expect(secretPhraseMeta({ hasPassphrase: true })).toMatchObject({ hasPassphrase: true, path: DEFAULT_DERIVATION_PATH });
+    expect(walletLabel(record(secretPhraseMeta({ hasPassphrase: true })))).toBe("Main · Hidden");
+    expect(walletLabel(record(secretPhraseMeta({ hasPassphrase: true, path: accountPath(2) })))).toBe(
+      "Main · Account 3 · Hidden",
+    );
+  });
+});
+
+describe("Shamir wallets", () => {
+  const shamir = record({
+    walletVersion: 1,
+    type: "shamir-shares",
+    path: accountPath(1),
+    hasPassphrase: false,
+    note: "",
+  });
+
+  test("are a known type, with a path and no password or secret to reveal", () => {
+    expect(walletType(shamir)).toBe("shamir-shares");
+    expect(isShamirWallet(shamir)).toBe(true);
+    expect(needsPassword(shamir)).toBe(false);
+    expect(walletSecretType(shamir)).toBeUndefined();
+    expect(walletPath(shamir)).toBe(accountPath(1));
+    expect(walletLabel(shamir)).toBe("Main · Account 2");
+    expect(upgradeWalletRecord(shamir)).toBe(shamir);
+  });
+
+  test("keystore wallets need a password", () => {
+    expect(needsPassword(record(secretPhraseMeta()))).toBe(true);
+    expect(needsPassword(record(privateKeyMeta()))).toBe(true);
+    expect(isShamirWallet(record(secretPhraseMeta()))).toBe(false);
   });
 });

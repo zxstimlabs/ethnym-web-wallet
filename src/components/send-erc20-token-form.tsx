@@ -25,7 +25,11 @@ import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RefreshCcw } from "lucide-react";
 import { unlockWallet } from "@/lib/ethnym-wallet";
-import { isPasskeyWallet } from "@/lib/wallet-meta";
+import { hasPassphrase, needsPassword } from "@/lib/wallet-meta";
+import { sessionPassphrase } from "@/lib/session-secrets";
+import { sessionWalletAtom } from "@/atoms/activeWalletAtom";
+import PassphraseField from "@/components/passphrase-field";
+import { passphraseValidator } from "@/lib/passphrase-validator";
 import { recordActivity } from "@/lib/activity";
 import type { ActivityRecord } from "@/types/activity";
 import { TransactionStatus } from "@/components/transaction-status";
@@ -41,8 +45,15 @@ export default function SendErc20TokenForm() {
 
   // current active wallet
   const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
-  // Passkey wallets unlock with Face ID, Touch ID or the device PIN instead of a password.
-  const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
+  // Passkey wallets unlock with Face ID, Touch ID or the device PIN, and an open
+  // Shamir wallet from memory, instead of a password.
+  const usesPasskey = activeWallet ? !needsPassword(activeWallet) : false;
+  // A hidden wallet uses the passphrase it was opened with. Only a saved record
+  // with a passphrase (from another app) asks for it here.
+  const usesPassphrase =
+    activeWallet ? hasPassphrase(activeWallet) && sessionPassphrase(activeWallet.id) === undefined : false;
+  // A wallet open only for the session leaves no activity history behind.
+  const isSessionWallet = useAtomValue(sessionWalletAtom) !== null;
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
   // capture submit-time data to record on confirmation
@@ -70,6 +81,7 @@ export default function SendErc20TokenForm() {
       gasPreset: formatEther(gasPriceData || BigInt(0), "gwei") || "0",
       chain: "",
       password: "",
+      passphrase: "",
       message: "",
     },
     onSubmit: async ({ value }) => {
@@ -85,7 +97,7 @@ export default function SendErc20TokenForm() {
         let account;
         try {
           setUnlockError(null);
-          account = await unlockWallet(activeWallet, value.password);
+          account = await unlockWallet(activeWallet, value.password, value.passphrase);
         } catch (error) {
           setUnlockError(error instanceof Error ? error.message : String(error));
           return;
@@ -109,7 +121,7 @@ export default function SendErc20TokenForm() {
         const decimals = tokenData?.[3]?.result || 18;
 
         // capture activity data before sending
-        pendingActivityRef.current = {
+        pendingActivityRef.current = isSessionWallet ? null : {
           type: "erc20",
           from: activeWallet.address,
           to: recipientAddress,
@@ -675,6 +687,15 @@ export default function SendErc20TokenForm() {
               </div>
             )}
           </form.Field>
+          {usesPassphrase && (
+            <form.Field name="passphrase" validators={{ onChange: passphraseValidator(usesPassphrase) }}>
+              {(field) => (
+                <div className="pt-2">
+                  <PassphraseField field={field} />
+                </div>
+              )}
+            </form.Field>
+          )}
         </div>
         )}
         {unlockError && <p className="text-xs text-red-400">{unlockError}</p>}

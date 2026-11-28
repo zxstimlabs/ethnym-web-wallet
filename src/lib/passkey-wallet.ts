@@ -139,16 +139,23 @@ export function passkeySecretToWalletSecret(kind: PasskeyWalletKind, secret: Uin
   return { type: "secret-phrase", phrase: entropyToMnemonic(entropy, Mnemonic.english) };
 }
 
-/** The account a passkey secret unlocks. Throws for a private key outside the curve. */
+/**
+ * The account a passkey secret unlocks, with a passphrase for a hidden wallet.
+ * Throws for a private key outside the curve.
+ */
 export function accountFromPasskeySecret(
   kind: PasskeyWalletKind,
   secret: Uint8Array,
   path: string = DEFAULT_DERIVATION_PATH,
+  passphrase?: string,
 ) {
   const walletSecret = passkeySecretToWalletSecret(kind, secret);
   return walletSecret.type === "private-key"
     ? privateKeyToAccount(walletSecret.privateKey)
-    : mnemonicToAccount(walletSecret.phrase, { path: path as `m/44'/60'/${string}` });
+    : mnemonicToAccount(walletSecret.phrase, {
+        path: path as `m/44'/60'/${string}`,
+        passphrase: passphrase || undefined,
+      });
 }
 
 function isUsableSecret(kind: PasskeyWalletKind, secret: Uint8Array): boolean {
@@ -413,9 +420,14 @@ export async function restorePasskeyWallet(options: PasskeyOptions = {}): Promis
   return passkeyWalletRecord(user.kind, user.source, rpId, assertion, user.name, secret);
 }
 
+/** Options for unlocking: a hidden wallet also needs its passphrase. */
+export type PasskeyUnlockOptions = PasskeyOptions & { passphrase?: string };
+
 /** Prompts for the wallet's passkey and returns its secret and account. */
-async function unlock(wallet: PasskeyWallet, options: PasskeyOptions) {
+async function unlock(wallet: PasskeyWallet, options: PasskeyUnlockOptions) {
   const { meta } = wallet;
+  const hidden = meta.hasPassphrase === true;
+  if (hidden && !options.passphrase) throw new Error("This wallet needs its passphrase.");
   const credentials = options.credentials ?? navigator.credentials;
   const assertion = await assertPasskey(
     credentials,
@@ -437,22 +449,29 @@ async function unlock(wallet: PasskeyWallet, options: PasskeyOptions) {
       "This browser or password manager didn't return the passkey's PRF secret. Try the browser you created the wallet in.",
     );
   }
-  const account = accountFromPasskeySecret(meta.kind, secret, meta.path);
+  const account = accountFromPasskeySecret(meta.kind, secret, meta.path, hidden ? options.passphrase : undefined);
   if (account.address.toLowerCase() !== wallet.address.toLowerCase()) {
-    throw new Error("This passkey's secret doesn't match the wallet's address.");
+    throw new Error(
+      hidden
+        ? "That passphrase opens a different wallet, not this one."
+        : "This passkey's secret doesn't match the wallet's address.",
+    );
   }
   return { secret, account };
 }
 
-/** Prompts for the wallet's passkey (Face ID, Touch ID or device PIN) and returns its account. */
-export async function unlockPasskeyWallet(wallet: PasskeyWallet, options: PasskeyOptions = {}) {
+/**
+ * Prompts for the wallet's passkey (Face ID, Touch ID or device PIN) and
+ * returns its account. A hidden wallet needs its passphrase too.
+ */
+export async function unlockPasskeyWallet(wallet: PasskeyWallet, options: PasskeyUnlockOptions = {}) {
   return (await unlock(wallet, options)).account;
 }
 
 /** Prompts for the wallet's passkey and returns its secret phrase or private key, for backup. */
 export async function revealPasskeyWalletSecret(
   wallet: PasskeyWallet,
-  options: PasskeyOptions = {},
+  options: PasskeyUnlockOptions = {},
 ): Promise<WalletSecret> {
   return passkeySecretToWalletSecret(wallet.meta.kind, (await unlock(wallet, options)).secret);
 }

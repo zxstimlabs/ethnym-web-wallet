@@ -28,7 +28,11 @@ import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RefreshCcw } from "lucide-react";
 import { unlockWallet } from "@/lib/ethnym-wallet";
-import { isPasskeyWallet } from "@/lib/wallet-meta";
+import { hasPassphrase, needsPassword } from "@/lib/wallet-meta";
+import { sessionPassphrase } from "@/lib/session-secrets";
+import { sessionWalletAtom } from "@/atoms/activeWalletAtom";
+import PassphraseField from "@/components/passphrase-field";
+import { passphraseValidator } from "@/lib/passphrase-validator";
 import { recordActivity } from "@/lib/activity";
 import type { ActivityRecord } from "@/types/activity";
 import { TransactionStatus } from "@/components/transaction-status";
@@ -46,8 +50,15 @@ export default function SendNativeTokenForm() {
 
   // current active wallet
   const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
-  // Passkey wallets unlock with Face ID, Touch ID or the device PIN instead of a password.
-  const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
+  // Passkey wallets unlock with Face ID, Touch ID or the device PIN, and an open
+  // Shamir wallet from memory, instead of a password.
+  const usesPasskey = activeWallet ? !needsPassword(activeWallet) : false;
+  // A hidden wallet uses the passphrase it was opened with. Only a saved record
+  // with a passphrase (from another app) asks for it here.
+  const usesPassphrase =
+    activeWallet ? hasPassphrase(activeWallet) && sessionPassphrase(activeWallet.id) === undefined : false;
+  // A wallet open only for the session leaves no activity history behind.
+  const isSessionWallet = useAtomValue(sessionWalletAtom) !== null;
 
   // capture submit-time data to record on confirmation
   const pendingActivityRef = useRef<Omit<ActivityRecord, "id" | "timestamp" | "txHash"> | null>(null);
@@ -75,6 +86,7 @@ export default function SendNativeTokenForm() {
       gasPreset: formatEther(gasPriceData || BigInt(0), "gwei") || "0",
       chain: "",
       password: "",
+      passphrase: "",
       message: "",
     },
     onSubmit: async ({ value }) => {
@@ -90,7 +102,7 @@ export default function SendNativeTokenForm() {
         let account;
         try {
           setFormError(null);
-          account = await unlockWallet(activeWallet, value.password);
+          account = await unlockWallet(activeWallet, value.password, value.passphrase);
         } catch (error) {
           setFormError(error instanceof Error ? error.message : String(error));
           return;
@@ -109,7 +121,7 @@ export default function SendNativeTokenForm() {
         }
 
         // capture activity data before sending
-        pendingActivityRef.current = {
+        pendingActivityRef.current = isSessionWallet ? null : {
           type: "native",
           from: activeWallet.address,
           to: recipientAddress,
@@ -544,6 +556,15 @@ export default function SendNativeTokenForm() {
               </div>
             )}
           </form.Field>
+          {usesPassphrase && (
+            <form.Field name="passphrase" validators={{ onChange: passphraseValidator(usesPassphrase) }}>
+              {(field) => (
+                <div className="pt-2">
+                  <PassphraseField field={field} />
+                </div>
+              )}
+            </form.Field>
+          )}
         </div>
         )}
         <div className="flex flex-col gap-2">

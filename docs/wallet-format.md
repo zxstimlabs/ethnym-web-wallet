@@ -39,6 +39,7 @@ no keystore: it keeps `id` (a random UUID), `meta`, `name` and `address` (see be
    | type | status |
    |---|---|
    | `secret-phrase`, `private-key`, `passkey` | in use |
+   | `shamir-shares` | in use, never saved (see [Session wallets](#session-wallets)) |
    | `watch-only`, `hardware` | reserved, defined when built |
 
    An app that meets a `type` it doesn't know treats the record like a newer one (rule 4).
@@ -62,10 +63,12 @@ no keystore: it keeps `id` (a random UUID), `meta`, `name` and `address` (see be
 
 - **Encrypted plaintext:** the BIP-39 phrase, words separated by single spaces (12, 15, 18, 21
   or 24 words).
-- **`path`:** BIP-32 derivation path of `address`. Default `m/44'/60'/0'/0/0`.
-- **`hasPassphrase`:** `true` when a BIP-39 passphrase (the 13th/25th word) is part of the seed.
-  Where the passphrase is kept is decided when passphrase support is built; until then always
-  `false`.
+- **`path`:** BIP-32 derivation path of `address`. Default `m/44'/60'/0'/0/0`, the first account
+  (see [More accounts](#more-accounts)).
+- **`hasPassphrase`:** always `false` in a saved record. A phrase with a BIP-39 passphrase (the
+  13th/25th word) is a [hidden wallet](#hidden-wallets), which is never saved. An app that meets
+  a saved record with `true` asks for the passphrase at every unlock and checks it against
+  `address`; an app that can't ask must refuse to unlock it.
 - **Created as:** 12 words (128 bits) or 24 words (256 bits), English wordlist.
 
 ### `private-key` (walletVersion 1)
@@ -81,8 +84,39 @@ no keystore: it keeps `id` (a random UUID), `meta`, `name` and `address` (see be
 - **Encrypted plaintext:** the raw 32-byte secp256k1 private key. This is the standard Ethereum
   v3 keystore layout, so the `crypto` section reads like any other wallet's keystore file.
 - **`address`:** the key's address. No other fields: a private key has one account.
-- **Created as:** a random key, or imported. On import, input of 64 hex characters (with or
-  without `0x`) is a private key; anything else is a secret phrase.
+- **Created as:** a random key, a vanity key (below), or imported. On import, input of 64 hex
+  characters (with or without `0x`) is a private key; anything else is a secret phrase.
+
+### More accounts
+
+A secret phrase has many accounts. Account *n* (0 is the first) is on the path
+`m/44'/60'/0'/0/n`, the accounts MetaMask, Rabby and most Ethereum wallets show for a phrase. It
+applies to `secret-phrase` wallets and to `passkey` wallets of kind `12-words` or `24-words`; a
+private key has exactly one account.
+
+- **Each account is its own record:** the same secret as the wallet it came from (a copy of its
+  keystore, so the same password opens it, or the same `credentialId`), the same `name` and
+  `hasPassphrase`, a new `id`, and the account's `path` and `address`. Nothing else changes, so
+  this needs no new `walletVersion`.
+- **Apps show the account's number** from the path: the name alone for account 0, then
+  "Main · Account 2", "Main · Account 3" and so on.
+- **The next account** is the lowest *n* whose address isn't already on the device, so accounts
+  come back in the same order, with the same addresses, wherever they're added.
+- **Deleting an account** deletes only its record. Every record holds the whole secret.
+- **Hidden and Shamir wallets' accounts aren't saved,** like the wallets themselves.
+
+### Vanity addresses (password wallets)
+
+A `private-key` wallet can have an address that starts and/or ends with hex characters the user
+picks. The app tries random keys until one fits. The record is the same as any other private-key
+wallet's; nothing in it says the key came from a search.
+
+- **Each search starts from a fresh 256-bit random key** (the platform's CSPRNG) and tries the
+  keys after it one by one. Never seed a search with fewer random bits: the Profanity tool's 2022
+  losses came from a 32-bit seed, which let attackers recompute the keys.
+- **Matching ignores case.** Each character makes the search 16 times longer on average; apps
+  allow at most 7 characters in all, start and end together.
+- **Before saving, the app derives the key's address again** and checks that it fits.
 
 ### Creating from dice (password wallets)
 
@@ -122,7 +156,7 @@ ID or the device PIN).
     "secretSource": "prf",             // "prf" | "user-id"
     "rpId": "ethnym.com",
     "credentialId": "0x…",             // the passkey's raw ID, hex
-    "path": "m/44'/60'/0'/0/0",        // 12-words and 24-words only
+    "path": "m/44'/60'/0'/0/0",        // 12-words and 24-words only; any account's path
     "note": "ETHnym passkey wallet. Its secret lives in the passkey, not in this file."
   },
   "name": "coffeeshop.42",
@@ -188,8 +222,9 @@ Without a record (cleared storage, a new device with the synced passkey), an ass
 empty `allowCredentials` lets the user pick one of the relying party's passkeys. It always asks
 for PRF, because the secret source is only known once the user ID is read. The credential ID,
 user ID and PRF output give the kind, source, secret, name and address, so nothing needs typing.
-A restored record gets a new `id`; an app that already has a record with the same `credentialId`
-keeps that one instead.
+A restore gives the passkey's first account; the user adds any others again, and they come back
+with the same addresses. A restored record gets a new `id`; an app that already has a record with
+the same `credentialId` and `address` keeps that one instead.
 
 #### Renaming (planned)
 
@@ -202,6 +237,74 @@ one, otherwise the name in the user ID.
 
 A v3 keystore with no `meta`, such as one exported from another Ethereum wallet, holds a private
 key when its plaintext is exactly 32 bytes, and a secret phrase otherwise.
+
+## Session wallets
+
+Two kinds of wallet are opened for a session and **never saved**: not in the wallet list, the
+selected wallet, activity history, backups or anything else on the device. Their records exist
+only in memory, their secrets (a passphrase, a master secret) are kept apart from the records in
+memory, and closing the wallet or the page forgets them. That's what makes them deniable: the
+device shows no sign they exist.
+
+- **Apps show that a session wallet is open,** and offer to close it. Selecting another wallet
+  closes it.
+- **Nothing to export or delete:** a session wallet has no file, and closing it is how it's
+  forgotten.
+- **Signing** uses the remembered secret: a hidden wallet still asks for the saved wallet's
+  password or passkey, as that wallet does; a Shamir wallet asks for nothing more, since its
+  shares were just combined.
+
+### Hidden wallets
+
+A secret phrase with a BIP-39 passphrase is a different wallet, the way a Trezor's hidden wallets
+work. It's opened from a saved phrase wallet (`secret-phrase`, or a `passkey` of kind `12-words`
+or `24-words`) with the wallet's password or passkey and the passphrase, on the same account as
+the saved record.
+
+- **Every passphrase opens a wallet,** so a wrong one isn't an error: it opens a different, empty
+  wallet. Apps say so, and suggest checking the address before receiving funds.
+- **The passphrase is used exactly as typed** (BIP-39 normalizes it to NFKD): spaces and capitals
+  count, and nothing is trimmed. An empty passphrase is the saved wallet itself.
+- **In memory,** the record is a copy of the saved one with a new `id`, `hasPassphrase: true`
+  and the hidden account's `address`. The passphrase is kept apart from it.
+- **Revealing the secret phrase** shows only the phrase; the passphrase isn't part of it.
+
+### `shamir-shares` (Shamir wallets)
+
+The shares are the wallet: a [SLIP-39](https://github.com/satoshilabs/slips/blob/master/slip-0039.md)
+backup, the scheme Trezor uses, so a Trezor or any SLIP-39 tool can restore it.
+
+- **Creating** makes a random master secret of 128 bits (20-word shares) or 256 bits (33-word
+  shares), splits it and forgets it. Shares are made without a passphrase, not extendable, with
+  iteration exponent 1, so Trezor firmware old and new reads them. Apps read extendable shares
+  too.
+- **Any scheme SLIP-39 allows:** 1–16 groups, any number of which are needed, and 1–16 shares in
+  each group, any number of which are needed. A group can't need 1 of more than 1 share (each
+  would be a full copy); 1 of 1 is fine. Group names are labels printed on the shares, not part
+  of them.
+- **The address** comes from the master secret as the BIP-32 seed, on `m/44'/60'/0'/0/n`.
+- **Opening** combines exactly enough shares (apps pick them from what's entered, and count the
+  same share once) with an optional passphrase: none gives the wallet itself, any other a hidden
+  wallet. SLIP-39 passphrases are printable ASCII only.
+- **In memory,** the record is `{ id, meta, name, address }` with this `meta`, and the master
+  secret is kept apart from it:
+
+  ```jsonc
+  "meta": {
+    "walletVersion": 1,
+    "type": "shamir-shares",
+    "path": "m/44'/60'/0'/0/0",
+    "hasPassphrase": false,
+    "note": "ETHnym Shamir wallet (SLIP-39), open for this session only. It's never saved: its shares are the wallet."
+  }
+  ```
+
+- **Handing out shares:** each share is offered as words to write down, a QR code (holding only
+  the words), a printed page, a text file, the clipboard, the system share sheet and email. Text
+  forms have a heading line, a line saying which share it is and what restoring takes, the words
+  on a line of their own, and a closing line. Readers take any line of 20 or more share words as
+  a share, or else the whole text; words may be typed in any case, or shortened to their first
+  four letters.
 
 ## Legacy records (walletVersion 0)
 

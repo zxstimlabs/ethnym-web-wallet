@@ -10,7 +10,11 @@ export type SecretPhraseMeta = {
   type: 'secret-phrase';
   /** BIP-32 derivation path of the wallet's address. */
   path: string;
-  /** Whether a BIP-39 passphrase (the 13th/25th word) is part of the seed. */
+  /**
+   * Whether a BIP-39 passphrase (the 13th/25th word) is part of the seed. Always
+   * false in saved records: a wallet with a passphrase is a hidden wallet, open
+   * only for the session and never saved.
+   */
   hasPassphrase: boolean;
   /** For people who open the file. Code never reads it. */
   note: string;
@@ -43,7 +47,23 @@ export type PasskeyMeta = {
   credentialId: Hex;
   /** BIP-32 derivation path of the address. Only for the secret-phrase kinds. */
   path?: string;
+  /** True only on a hidden wallet open for the session (the phrase with a passphrase). Never saved. */
+  hasPassphrase?: boolean;
   /** For people who open the file. Code never reads it. */
+  note: string;
+};
+
+/**
+ * Metadata of a Shamir wallet: SLIP-39 shares, combined for the session. It's
+ * never saved; the shares are the wallet.
+ */
+export type ShamirMeta = {
+  walletVersion: number;
+  type: 'shamir-shares';
+  /** BIP-32 derivation path of the address, from the master secret as the seed. */
+  path: string;
+  /** Whether it was opened with a passphrase: a hidden wallet. */
+  hasPassphrase: boolean;
   note: string;
 };
 
@@ -51,7 +71,7 @@ export type PasskeyMeta = {
 export type KeystoreMeta = SecretPhraseMeta | PrivateKeyMeta;
 
 /** Metadata of a wallet record at the current walletVersion. */
-export type WalletMeta = KeystoreMeta | PasskeyMeta;
+export type WalletMeta = KeystoreMeta | PasskeyMeta | ShamirMeta;
 
 /** The kinds of wallet this app knows. */
 export type WalletType = WalletMeta['type'];
@@ -80,8 +100,19 @@ export type PasskeyWallet = {
   address: string;
 };
 
-/** Any stored wallet. */
-export type Wallet = WalletKeystore | PasskeyWallet;
+/**
+ * A Shamir wallet open for the session. Its master secret stays in memory
+ * (session-secrets.ts), never in the record, and the record is never saved.
+ */
+export type ShamirWallet = {
+  id: string;
+  meta: ShamirMeta;
+  name: string;
+  address: string;
+};
+
+/** Any wallet: stored, or open only for the session. */
+export type Wallet = WalletKeystore | PasskeyWallet | ShamirWallet;
 
 /** A decrypted wallet secret. */
 export type WalletSecret =

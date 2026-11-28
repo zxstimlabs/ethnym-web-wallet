@@ -14,6 +14,9 @@ import {
   revealPasskeyWalletSecret,
   unlockPasskeyWallet,
 } from "@/lib/passkey-wallet";
+import { addWalletAccount, openHiddenWallet, revealWalletSecret, sharesSecret, unlockWallet } from "@/lib/ethnym-wallet";
+import { forgetSessionSecrets } from "@/lib/session-secrets";
+import { walletLabel } from "@/lib/wallet-meta";
 import { Base64 } from "ox";
 
 type VirtualCredential = { credentialId: string; isResidentCredential: boolean; rpId: string; userHandle?: string };
@@ -103,6 +106,50 @@ describe("passkey wallets with real WebAuthn", () => {
     expect(restored.address).toBe(wallet.address);
     expect(restored.meta).toEqual(wallet.meta);
     expect((await unlockPasskeyWallet(restored)).address).toBe(wallet.address);
+  });
+
+  test("a passkey phrase wallet has more accounts, which come back after a restore", async () => {
+    await addAuthenticator(true);
+    const wallet = await createPasskeyWallet("12-words", "corner.05", { prfSupported: true });
+    const secret = await revealPasskeyWalletSecret(wallet);
+    if (secret.type !== "secret-phrase") throw new Error("expected a phrase");
+
+    const second = await addWalletAccount(wallet, [wallet.address], "");
+    expect(second.address).toBe(mnemonicToAccount(secret.phrase, { addressIndex: 1 }).address);
+    expect(second.meta).toEqual({ ...wallet.meta, path: "m/44'/60'/0'/0/1" });
+    expect(second.name).toBe("corner.05");
+    expect(walletLabel(second)).toBe("corner.05 · Account 2");
+    expect(sharesSecret(second, wallet)).toBe(true);
+    expect((await unlockWallet(second, "")).address).toBe(second.address);
+
+    // A restore gives the first account; adding again brings the second back.
+    const restored = await restorePasskeyWallet();
+    expect(restored.address).toBe(wallet.address);
+    expect((await addWalletAccount(restored, [restored.address], "")).address).toBe(second.address);
+  });
+
+  test("a passkey private-key wallet has one account", async () => {
+    await addAuthenticator(true);
+    const wallet = await createPasskeyWallet("private-key", "kiosk.12", { prfSupported: true });
+    await expect(addWalletAccount(wallet, [wallet.address], "")).rejects.toThrow(/saved secret phrase/);
+  });
+
+  test("a passkey phrase wallet opens hidden wallets, unlocked with the passkey for the session", async () => {
+    await addAuthenticator(true);
+    const wallet = await createPasskeyWallet("24-words", "vault.33", { prfSupported: true });
+    const secret = await revealPasskeyWalletSecret(wallet);
+    if (secret.type !== "secret-phrase") throw new Error("expected a phrase");
+
+    const hidden = await openHiddenWallet(wallet, "", "hidden words");
+    expect(hidden.address).toBe(mnemonicToAccount(secret.phrase, { passphrase: "hidden words" }).address);
+    expect(hidden.meta).toEqual({ ...wallet.meta, hasPassphrase: true });
+    expect(walletLabel(hidden)).toBe("vault.33 · Hidden");
+
+    // Face ID and the remembered passphrase are enough to sign.
+    expect((await unlockWallet(hidden, "")).address).toBe(hidden.address);
+    expect(await revealWalletSecret(hidden, "")).toEqual(secret);
+    forgetSessionSecrets(hidden.id);
+    await expect(unlockWallet(hidden, "")).rejects.toThrow(/needs its passphrase/);
   });
 
   test("the same passkey always gives the same PRF wallet", async () => {

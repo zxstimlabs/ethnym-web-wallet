@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { useForm } from "@tanstack/react-form";
 import type { AnyFieldApi } from "@tanstack/react-form";
 import { Loader2 } from "lucide-react";
+import ShamirOpen from "@/components/shamir-open";
 
 /** A readable reason a passkey restore failed. */
 function restoreErrorMessage(error: unknown): string {
@@ -40,8 +41,12 @@ export default function ImportWallet() {
     setRestoring(true);
     try {
       const restored = await restorePasskeyWallet();
+      // A restore gives the passkey's first account; any others are added again from Accounts.
       const existing = wallets.find(
-        (wallet) => isPasskeyWallet(wallet) && wallet.meta.credentialId === restored.meta.credentialId,
+        (wallet) =>
+          isPasskeyWallet(wallet) &&
+          wallet.meta.credentialId === restored.meta.credentialId &&
+          wallet.address.toLowerCase() === restored.address.toLowerCase(),
       );
       if (existing) {
         setRestoreStatus({ ok: true, text: `${existing.name} is already in this browser.` });
@@ -136,6 +141,8 @@ export default function ImportWallet() {
         {restoreStatus && (
           <p className={`text-xs ${restoreStatus.ok ? "text-green-500" : "text-red-400"}`}>{restoreStatus.text}</p>
         )}
+        <div className="border-t-2 border-primary border-dotted" />
+        <ShamirOpen />
         <div className="border-t-2 border-primary border-dotted" />
         <h3 className="text-md text-muted-foreground">
           Import with keystore file

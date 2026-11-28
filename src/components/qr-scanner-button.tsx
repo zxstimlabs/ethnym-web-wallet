@@ -26,8 +26,13 @@ function parseQrAddress(raw: string): string | null {
 
 export default function QrScannerButton({
   onScan,
+  parse = parseQrAddress,
+  title = "Scan QR code",
 }: {
-  onScan: (address: string) => void;
+  onScan: (value: string) => void;
+  /** Turns the QR code's text into the value wanted, or null to keep scanning. Defaults to an address. */
+  parse?: (raw: string) => string | null;
+  title?: string;
 }) {
   const [open, setOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -53,7 +58,7 @@ export default function QrScannerButton({
     scannerRef.current = new QrScanner(
       videoRef.current,
       (result) => {
-        const parsed = parseQrAddress(result.data);
+        const parsed = parse(result.data);
         if (parsed) {
           onScan(parsed);
           stopScanner();
@@ -91,7 +96,8 @@ export default function QrScannerButton({
       <InputGroupButton
         type="button"
         onClick={() => setOpen(true)}
-        title="Scan QR code"
+        title={title}
+        aria-label={title}
         className="hover:cursor-pointer"
       >
         <QrCode className="w-3.5 h-3.5" />
@@ -100,7 +106,7 @@ export default function QrScannerButton({
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Scan QR Code</DialogTitle>
+            <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
           <video
             ref={videoRef}

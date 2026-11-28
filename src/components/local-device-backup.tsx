@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useAtomValue } from "jotai";
 import { useLiveQuery } from "dexie-react-hooks";
 import { walletsAtom } from "@/atoms/walletsAtom";
-import { activeWalletAtom } from "@/atoms/activeWalletAtom";
+import { storedActiveWalletAtom } from "@/atoms/activeWalletAtom";
 import { contactsAtom } from "@/atoms/contactsAtom";
 import { settingsAtom } from "@/atoms/settingsAtom";
 import { db } from "@/lib/db";
@@ -55,7 +55,8 @@ import { KDF_ITERATIONS, encrypt } from "@/lib/crypto";
 
 function ExportBackup() {
   const wallets = useAtomValue(walletsAtom);
-  const activeWallet = useAtomValue(activeWalletAtom);
+  // The saved selection: a hidden or Shamir wallet open for the session never goes into a backup.
+  const activeWallet = useAtomValue(storedActiveWalletAtom);
   const contacts = useAtomValue(contactsAtom);
   const settings = useAtomValue(settingsAtom);
   const activity = useLiveQuery(() => db.activity.toArray(), []);

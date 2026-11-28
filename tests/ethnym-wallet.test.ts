@@ -5,19 +5,31 @@ import { describe, test, expect, beforeAll } from "vitest";
 import { Keystore, Bytes } from "ox";
 import type { Hex } from "viem";
 import { mnemonicToAccount, privateKeyToAccount } from "viem/accounts";
+import { HDKey, hdKeyToAccount } from "viem/accounts";
 import {
+  addWalletAccount,
+  canAddAccounts,
+  checkWalletAccess,
   createWallet,
+  createWalletFromDice,
   decryptSecret,
   decryptWalletToAccount,
   encryptPrivateKey,
   encryptSecretPhrase,
   importWallet,
   looksLikePrivateKey,
+  nextAccountPath,
+  canOpenHiddenWallet,
+  openHiddenWallet,
+  revealWalletSecret,
   parsePrivateKey,
   secretToString,
+  sharesSecret,
+  unlockWallet,
 } from "@/lib/ethnym-wallet";
-import { privateKeyMeta, secretPhraseMeta } from "@/lib/wallet-meta";
-import type { WalletKeystore } from "@/types/wallet";
+import { privateKeyMeta, secretPhraseMeta, walletLabel } from "@/lib/wallet-meta";
+import { forgetSessionSecrets, sessionPassphrase } from "@/lib/session-secrets";
+import type { PasskeyWallet, WalletKeystore } from "@/types/wallet";
 
 const PHRASE = "test test test test test test test test test test test junk";
 const PHRASE_24 =
@@ -178,8 +190,8 @@ describe("decryptSecret", () => {
   });
 
   test("throws on a wrong password", () => {
-    expect(() => decryptSecret(quickRecord(secretPhraseMeta()), "wrong")).toThrow();
-    expect(() => decryptSecret(quickPrivateKeyRecord(), "wrong")).toThrow();
+    expect(() => decryptSecret(quickRecord(secretPhraseMeta()), "wrong")).toThrow("Wrong password.");
+    expect(() => decryptSecret(quickPrivateKeyRecord(), "wrong")).toThrow("Wrong password.");
   });
 });
 
@@ -224,8 +236,185 @@ describe("decryptWalletToAccount", () => {
     expect(() => decryptWalletToAccount(wallet, PASSWORD)).toThrow(/doesn't match its address/);
   });
 
-  test("refuses a passphrase wallet", () => {
-    const wallet = quickRecord({ ...secretPhraseMeta(), hasPassphrase: true });
-    expect(() => decryptWalletToAccount(wallet, PASSWORD)).toThrow(/passphrase/);
+});
+
+// BIP-39's own test vector (trezor/python-mnemonic, vectors.json): this phrase
+// with the passphrase "TREZOR" makes this seed.
+const VECTOR_PHRASE = `${"abandon ".repeat(11)}about`;
+const VECTOR_SEED =
+  "0xc55257c360c07c72029aebc1b53c05ed0362ada38ead3e3e9efa3708e53495531f09a6987599d18264c1e1c92f2cf141630c7a3c4ab7c81b2f001698e7463b04";
+const VECTOR_ROOT = HDKey.fromMasterSeed(Bytes.fromHex(VECTOR_SEED));
+const VECTOR_ADDRESS = hdKeyToAccount(VECTOR_ROOT).address;
+
+describe("hidden wallets (a passphrase, the Trezor way)", () => {
+  const base = () => quickRecord(secretPhraseMeta(), VECTOR_PHRASE, mnemonicToAccount(VECTOR_PHRASE).address);
+
+  test("opens the phrase with the passphrase as BIP-39 says, for the session only", async () => {
+    const wallet = base();
+    const hidden = (await openHiddenWallet(wallet, PASSWORD, "TREZOR")) as WalletKeystore;
+
+    expect(hidden.address).toBe(VECTOR_ADDRESS);
+    expect(hidden.id).not.toBe(wallet.id);
+    expect(hidden.meta).toEqual(secretPhraseMeta({ hasPassphrase: true }));
+    expect(hidden.crypto).toEqual(wallet.crypto);
+    expect(walletLabel(hidden)).toBe("Test · Hidden");
+    // The passphrase stays in memory for the session, not in the record.
+    expect(sessionPassphrase(hidden.id)).toBe("TREZOR");
+    expect(JSON.stringify(hidden)).not.toContain("TREZOR");
+    forgetSessionSecrets(hidden.id);
+  });
+
+  test("signs with the password alone while open, and not once closed", async () => {
+    const hidden = await openHiddenWallet(base(), PASSWORD, "TREZOR");
+    expect((await unlockWallet(hidden, PASSWORD)).address).toBe(VECTOR_ADDRESS);
+    await expect(unlockWallet(hidden, "wrong")).rejects.toThrow("Wrong password.");
+    forgetSessionSecrets(hidden.id);
+    await expect(unlockWallet(hidden, PASSWORD)).rejects.toThrow(/needs its passphrase/);
+    // A passphrase given directly still works, and a different one doesn't.
+    expect((await unlockWallet(hidden, PASSWORD, "TREZOR")).address).toBe(VECTOR_ADDRESS);
+    await expect(unlockWallet(hidden, PASSWORD, "trezor")).rejects.toThrow(/opens a different wallet/);
+  });
+
+  test("every passphrase opens some wallet, exactly as typed", async () => {
+    const a = await openHiddenWallet(base(), PASSWORD, "TREZOR");
+    const b = await openHiddenWallet(base(), PASSWORD, "TREZOR ");
+    expect(a.address).not.toBe(b.address);
+    forgetSessionSecrets(a.id);
+    forgetSessionSecrets(b.id);
+  });
+
+  test("opens on the base wallet's account", async () => {
+    const path = "m/44'/60'/0'/0/1";
+    const wallet = quickRecord(secretPhraseMeta({ path }), VECTOR_PHRASE, mnemonicToAccount(VECTOR_PHRASE, { path }).address);
+    const hidden = await openHiddenWallet(wallet, PASSWORD, "TREZOR");
+    expect(hidden.address).toBe(hdKeyToAccount(VECTOR_ROOT, { addressIndex: 1 }).address);
+    expect(walletLabel(hidden)).toBe("Test · Account 2 · Hidden");
+    forgetSessionSecrets(hidden.id);
+  });
+
+  test("needs a passphrase, the right password, and a saved phrase", async () => {
+    await expect(openHiddenWallet(base(), PASSWORD, "")).rejects.toThrow(/Enter a passphrase/);
+    await expect(openHiddenWallet(base(), "wrong", "TREZOR")).rejects.toThrow("Wrong password.");
+    expect(canOpenHiddenWallet(quickPrivateKeyRecord())).toBe(false);
+    await expect(openHiddenWallet(quickPrivateKeyRecord(), PASSWORD, "x")).rejects.toThrow(/saved secret phrase/);
+    // No hidden wallet inside a hidden wallet.
+    const hidden = await openHiddenWallet(base(), PASSWORD, "TREZOR");
+    expect(canOpenHiddenWallet(hidden)).toBe(false);
+    forgetSessionSecrets(hidden.id);
+  });
+
+  test("reveals the phrase alone: the passphrase isn't part of it", async () => {
+    const hidden = await openHiddenWallet(base(), PASSWORD, "TREZOR");
+    expect(await revealWalletSecret(hidden, PASSWORD)).toEqual({ type: "secret-phrase", phrase: VECTOR_PHRASE });
+    forgetSessionSecrets(hidden.id);
+  });
+
+  test("saved wallets never have a passphrase", () => {
+    expect(createWallet("12-words", PASSWORD, "New").meta).toMatchObject({ hasPassphrase: false });
+    expect(importWallet(PHRASE, PASSWORD, "Imported").meta).toMatchObject({ hasPassphrase: false });
+    expect(createWalletFromDice("12-words", "d16", "0".repeat(32), PASSWORD, "Dice").meta).toMatchObject({
+      hasPassphrase: false,
+    });
+  });
+
+  test("a saved record with a passphrase (from another app) asks for it, and checks it", () => {
+    const wallet = quickRecord(secretPhraseMeta({ hasPassphrase: true }), VECTOR_PHRASE, VECTOR_ADDRESS);
+    expect(() => decryptWalletToAccount(wallet, PASSWORD)).toThrow(/needs its passphrase/);
+    expect(() => decryptWalletToAccount(wallet, PASSWORD, "TREZOR ")).toThrow(/opens a different wallet/);
+    expect(decryptWalletToAccount(wallet, PASSWORD, "TREZOR").address).toBe(VECTOR_ADDRESS);
+  });
+
+  test("a wallet without a passphrase ignores one", () => {
+    expect(decryptWalletToAccount(quickRecord(secretPhraseMeta()), PASSWORD, "anything").address).toBe(ADDRESS);
+  });
+
+  test("checking access before a delete needs only the password", async () => {
+    await expect(checkWalletAccess(base(), PASSWORD)).resolves.toBeUndefined();
+    await expect(checkWalletAccess(base(), "wrong")).rejects.toThrow("Wrong password.");
+  });
+});
+
+describe("more accounts", () => {
+  // Hardhat's second and third test accounts: PHRASE's accounts 2 and 3.
+  const ACCOUNT_2 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
+  const ACCOUNT_3 = "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC";
+
+  test("the next account is the lowest one not on the device, on MetaMask's paths", () => {
+    expect(nextAccountPath(PHRASE, "", [])).toEqual({ index: 0, path: "m/44'/60'/0'/0/0", address: ADDRESS });
+    expect(nextAccountPath(PHRASE, "", [ADDRESS.toLowerCase()])).toEqual({
+      index: 1,
+      path: "m/44'/60'/0'/0/1",
+      address: ACCOUNT_2,
+    });
+    // A gap is filled first.
+    expect(nextAccountPath(PHRASE, "", [ADDRESS, ACCOUNT_3]).address).toBe(ACCOUNT_2);
+  });
+
+  test("adds a record with the same keystore and name, and the account's path and address", async () => {
+    const wallet = quickRecord(secretPhraseMeta());
+    const added = (await addWalletAccount(wallet, [wallet.address], PASSWORD)) as WalletKeystore;
+
+    expect(added.address).toBe(ACCOUNT_2);
+    expect(added.meta).toEqual({ ...secretPhraseMeta(), path: "m/44'/60'/0'/0/1" });
+    expect(added.name).toBe("Test");
+    expect(added.id).not.toBe(wallet.id);
+    expect(added.crypto).toEqual(wallet.crypto);
+    expect(sharesSecret(added, wallet)).toBe(true);
+    expect(walletLabel(added)).toBe("Test · Account 2");
+    expect(walletLabel(wallet)).toBe("Test");
+
+    // The new record opens on its own, with the same password.
+    expect(decryptWalletToAccount(added, PASSWORD).address).toBe(ACCOUNT_2);
+    const third = await addWalletAccount(added, [wallet.address, added.address], PASSWORD);
+    expect(third.address).toBe(ACCOUNT_3);
+  });
+
+  test("a hidden wallet's accounts aren't saved", async () => {
+    const hidden = await openHiddenWallet(quickRecord(secretPhraseMeta()), PASSWORD, "TREZOR");
+    expect(canAddAccounts(hidden)).toBe(false);
+    await expect(addWalletAccount(hidden, [], PASSWORD)).rejects.toThrow(/saved secret phrase/);
+    forgetSessionSecrets(hidden.id);
+  });
+
+  test("a legacy wallet's new account gets current metadata", async () => {
+    const legacy = quickRecord({ type: "password-keystore-seedphrase", note: "", umVersion: "0.0.1" });
+    const added = await addWalletAccount(legacy, [ADDRESS], PASSWORD);
+    expect(added.meta).toEqual(secretPhraseMeta({ path: "m/44'/60'/0'/0/1" }));
+  });
+
+  test("a private key has only one account", async () => {
+    const wallet = quickPrivateKeyRecord();
+    expect(canAddAccounts(wallet)).toBe(false);
+    await expect(addWalletAccount(wallet, [], PASSWORD)).rejects.toThrow(/saved secret phrase/);
+  });
+
+  test("wrong password", async () => {
+    await expect(addWalletAccount(quickRecord(secretPhraseMeta()), [ADDRESS], "wrong")).rejects.toThrow(
+      "Wrong password.",
+    );
+  });
+
+  test("a wallet saved by a newer app gets no accounts", () => {
+    expect(canAddAccounts(quickRecord({ ...secretPhraseMeta(), walletVersion: 2 }))).toBe(false);
+  });
+
+  test("records share a secret only with the same keystore or passkey", () => {
+    const a = quickRecord(secretPhraseMeta());
+    const b = quickRecord(secretPhraseMeta());
+    expect(sharesSecret(a, a)).toBe(true);
+    // The same phrase imported twice is two keystores.
+    expect(sharesSecret(a, b)).toBe(false);
+
+    const passkey = { id: "1", meta: { walletVersion: 1, type: "passkey", credentialId: "0x01" } } as unknown as PasskeyWallet;
+    const samePasskey = { ...passkey, id: "2" } as PasskeyWallet;
+    const otherPasskey = { ...passkey, meta: { ...passkey.meta, credentialId: "0x02" } } as PasskeyWallet;
+    expect(sharesSecret(passkey, samePasskey)).toBe(true);
+    expect(sharesSecret(passkey, otherPasskey)).toBe(false);
+    expect(sharesSecret(passkey, a)).toBe(false);
+
+    // A type this app doesn't know, without a keystore.
+    const unknown = { id: "3", meta: { walletVersion: 1, type: "watch-only" } } as unknown as WalletKeystore;
+    expect(sharesSecret(unknown, unknown)).toBe(false);
+    expect(sharesSecret(a, unknown)).toBe(false);
   });
 });

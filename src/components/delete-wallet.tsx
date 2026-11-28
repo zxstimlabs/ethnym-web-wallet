@@ -2,14 +2,14 @@ import { useState } from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import type { Wallet } from "@/types/wallet";
 import { walletsAtom } from "@/atoms/walletsAtom";
-import { activeWalletAtom } from "@/atoms/activeWalletAtom";
+import { activeWalletAtom, openSessionWalletAtom, sessionWalletAtom } from "@/atoms/activeWalletAtom";
 import { Button } from "@/components/ui/button";
 import { useForm } from "@tanstack/react-form";
 import type { AnyFieldApi } from "@tanstack/react-form";
 import { Input } from "@/components/ui/input";
 import { Loader2 } from "lucide-react";
-import { unlockWallet } from "@/lib/ethnym-wallet";
-import { isPasskeyWallet } from "@/lib/wallet-meta";
+import { checkWalletAccess } from "@/lib/ethnym-wallet";
+import { isPasskeyWallet, walletLabel } from "@/lib/wallet-meta";
 
 
 export default function DeleteWallet() {
@@ -19,6 +19,8 @@ export default function DeleteWallet() {
   const [wrongPassword, setWrongPassword] = useState(false);
   // Passkey wallets confirm with Face ID, Touch ID or the device PIN instead of a password.
   const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
+  const session = useAtomValue(sessionWalletAtom);
+  const openSession = useSetAtom(openSessionWalletAtom);
 
   const deleteWalletForm = useForm({
     defaultValues: {
@@ -28,15 +30,15 @@ export default function DeleteWallet() {
 
       if (!activeWallet) return;
 
-      // Confirms the password or passkey: throws if it's wrong or the account isn't this wallet's address.
+      // Confirms the password or passkey: throws if it's wrong. A passphrase isn't needed.
       try {
-        await unlockWallet(activeWallet, value.password);
+        await checkWalletAccess(activeWallet, value.password);
       } catch {
         setWrongPassword(true);
         return;
       }
 
-      // delete the wallet from the list of wallets
+      // Delete the wallet from the list of wallets. Other accounts with the same secret stay.
       setWallets((prevWallets) => prevWallets.filter((wallet) => wallet.id + wallet.address !== activeWallet?.id + activeWallet?.address));
 
       // set the active wallet to null
@@ -47,11 +49,26 @@ export default function DeleteWallet() {
     },
   });
 
+  if (session) {
+    // A session wallet isn't saved, so closing it is how it's forgotten.
+    return (
+      <div className="flex flex-col gap-2">
+        <h2 className="text-md text-muted-foreground">
+          {walletLabel(session)} is open for this session only and isn't saved, so there's nothing to delete. Close it
+          to forget it.
+        </h2>
+        <Button type="button" onClick={() => openSession(null)} className="w-fit rounded-none hover:cursor-pointer">
+          Close
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-2">
       <h2 className="text-md text-muted-foreground">
         {activeWallet
-          ? `Follow the steps below to delete your current active wallet`
+          ? `Follow the steps below to delete ${walletLabel(activeWallet)} from this browser`
           : "Select a wallet above to delete"}
       </h2>
       <form

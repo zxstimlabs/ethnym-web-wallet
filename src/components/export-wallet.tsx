@@ -4,13 +4,13 @@ import type { AnyFieldApi } from "@tanstack/react-form";
 import { useAtomValue } from "jotai";
 import type { Wallet } from "@/types/wallet";
 import { walletsAtom } from "@/atoms/walletsAtom";
-import { activeWalletAtom } from "@/atoms/activeWalletAtom";
+import { activeWalletAtom, sessionWalletAtom } from "@/atoms/activeWalletAtom";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Loader2, Eye, EyeOff } from "lucide-react";
 import { Textarea } from "@/components/ui/textarea";
 import { revealWalletSecret, secretToString } from "@/lib/ethnym-wallet";
-import { isPasskeyWallet, walletSecretType } from "@/lib/wallet-meta";
+import { hasPassphrase, isPasskeyWallet, isShamirWallet, walletAccountIndex, walletSecretType } from "@/lib/wallet-meta";
 import CopyButton from "@/components/copy-button";
 
 export default function ExportWallet() {
@@ -25,6 +25,10 @@ export default function ExportWallet() {
     activeWallet && walletSecretType(activeWallet) === "private-key" ? "private key" : "secret phrase";
   // Passkey wallets reveal their secret with Face ID, Touch ID or the device PIN instead of a password.
   const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
+  const usesPassphrase = activeWallet ? hasPassphrase(activeWallet) : false;
+  // A hidden or Shamir wallet is open for the session only: it has no file, and a Shamir wallet no secret to show.
+  const session = useAtomValue(sessionWalletAtom);
+  const usesShamir = activeWallet ? isShamirWallet(activeWallet) : false;
 
   function downloadAllKeystores() {
     const blob = new Blob([JSON.stringify(wallets, null, 2)], {
@@ -44,7 +48,10 @@ export default function ExportWallet() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${activeWallet?.name.replace(/ /g, "-")}-DO_NOT_DELETE.json`;
+    // Accounts after the first share the wallet's name, so the file says which one it is.
+    const index = activeWallet ? walletAccountIndex(activeWallet) : undefined;
+    const account = index ? `-account-${index + 1}` : "";
+    a.download = `${activeWallet?.name.replace(/ /g, "-")}${account}-DO_NOT_DELETE.json`;
     a.click();
   }
 
@@ -75,7 +82,9 @@ export default function ExportWallet() {
         <h3 className="text-md text-muted-foreground">
           {!activeWallet
             ? "Select a wallet to download the backup keystore"
-            : usesPasskey
+            : session
+              ? "This wallet is open for this session only, so it has no file to download. That's what keeps it hidden"
+              : usesPasskey
               ? "Download the current wallet's record. Its secret stays in the passkey, so reveal it below to back it up"
               : `Download backup keystore for the current wallet`}
         </h3>
@@ -83,7 +92,7 @@ export default function ExportWallet() {
           onClick={downloadActiveKeystore}
           size="sm"
           className="w-fit rounded-none hover:cursor-pointer"
-          disabled={!activeWallet}
+          disabled={!activeWallet || session !== null}
         >
           Download
         </Button>
@@ -100,10 +109,14 @@ export default function ExportWallet() {
         </Button>
         <div className="border-t-2 border-primary border-dotted" />
         <h3 className="text-md text-muted-foreground">
-          {activeWallet
-            ? `Export and reveal current wallet ${secretLabel}`
-            : "Select a wallet to export and reveal its secret phrase or private key"}
+          {usesShamir
+            ? "A Shamir wallet's backup is its shares, so there's no secret phrase to reveal"
+            : activeWallet
+              ? `Export and reveal current wallet ${secretLabel}`
+              : "Select a wallet to export and reveal its secret phrase or private key"}
         </h3>
+        {!usesShamir && (
+        <>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -151,6 +164,12 @@ export default function ExportWallet() {
                 </div>
               )}
             </exportActiveWalletForm.Field>
+            )}
+            {usesPassphrase && (
+              <p className="text-xs text-muted-foreground">
+                This wallet also uses a passphrase. It isn't saved anywhere, so it can't be revealed here: back it up
+                apart from the secret phrase. The phrase alone opens a different wallet.
+              </p>
             )}
             {revealError && <p className="text-xs text-red-400">{revealError}</p>}
             <exportActiveWalletForm.Subscribe
@@ -202,6 +221,8 @@ export default function ExportWallet() {
             <CopyButton text={exportedSecretPhrase || ""} variant="outline" />
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -13,10 +13,19 @@ import type { AnyFieldApi } from "@tanstack/react-form";
 import { Loader2, Eye, EyeOff, Dices } from "lucide-react";
 import { useAtom } from "jotai";
 import { walletsAtom } from "@/atoms/walletsAtom";
-import { createWallet, createWalletFromDice, type NewWalletKind } from "@/lib/ethnym-wallet";
+import {
+  createWallet,
+  createWalletFromDice,
+  encryptPrivateKey,
+  type NewWalletKind,
+} from "@/lib/ethnym-wallet";
 import { diceToWalletSecret, rollsError, type Die } from "@/lib/dice-wallet";
 import DiceRollInput from "@/components/dice-roll-input";
 import DiceWalletResult, { type DiceWalletCreated } from "@/components/dice-wallet-result";
+import ShamirBackupCreate from "@/components/shamir-backup-create";
+import VanityAddressInput, { VanityWalletResult } from "@/components/vanity-address-input";
+import { vanityError, type VanityPattern } from "@/lib/vanity-address";
+import { findVanityKey, type VanityProgress } from "@/lib/vanity-search";
 import {
   createPasskeyWallet,
   handleError,
@@ -26,11 +35,13 @@ import {
   randomSuffix,
 } from "@/lib/passkey-wallet";
 
-type Protection = "password" | "passkey";
+/** How a new wallet is kept: encrypted with a password, in a passkey, or split into Shamir shares and not kept. */
+type Protection = "password" | "passkey" | "shamir";
 
 const PROTECTIONS: { protection: Protection; label: string }[] = [
   { protection: "password", label: "Password" },
   { protection: "passkey", label: "Passkey" },
+  { protection: "shamir", label: "Shamir shares" },
 ];
 
 const NEW_WALLET_KINDS: { kind: NewWalletKind; label: string }[] = [
@@ -39,12 +50,16 @@ const NEW_WALLET_KINDS: { kind: NewWalletKind; label: string }[] = [
   { kind: "private-key", label: "Private key" },
 ];
 
-type Randomness = "browser" | "dice";
+/** Where a password wallet's secret comes from. A vanity address is only for a private key. */
+type Randomness = "browser" | "dice" | "vanity";
 
 const RANDOMNESS: { randomness: Randomness; label: string }[] = [
   { randomness: "browser", label: "Browser randomness" },
   { randomness: "dice", label: "Dice rolls" },
+  { randomness: "vanity", label: "Vanity address" },
 ];
+
+const NO_PATTERN: VanityPattern = { prefix: "", suffix: "" };
 
 const DICE: { die: Die; label: string }[] = [
   { die: "d6", label: "Six-sided" },
@@ -72,11 +87,48 @@ export default function CreateWallet() {
   // The rolls and the created dice wallet's secret live only in memory, never in storage.
   const [rolls, setRolls] = useState("");
   const [diceResult, setDiceResult] = useState<DiceWalletCreated | null>(null);
+  // A vanity address search, and the wallet it made.
+  const [vanityPattern, setVanityPattern] = useState<VanityPattern>(NO_PATTERN);
+  const [vanityProgress, setVanityProgress] = useState<VanityProgress | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [vanityResult, setVanityResult] = useState<{ name: string; address: string; pattern: VanityPattern } | null>(
+    null,
+  );
+  const searchRef = useRef<AbortController | null>(null);
   const passkeySupported = isPasskeySupported();
   const usesPasskey = protection === "passkey";
-  // Dice only apply to password wallets: a passkey wallet's secret comes from the passkey.
+  // Dice and vanity addresses only apply to password wallets: a passkey
+  // wallet's secret comes from the passkey.
   const usesDice = !usesPasskey && randomness === "dice";
+  const usesVanity = !usesPasskey && randomness === "vanity" && kind === "private-key";
   const rollsReady = rollsError(rolls, die, kind) === undefined;
+  const vanityReady = !usesVanity || vanityError(vanityPattern) === undefined;
+
+  // Stop a running search when the form goes away.
+  useEffect(() => () => searchRef.current?.abort(), []);
+
+  async function createVanityWallet(password: string, name: string) {
+    const controller = new AbortController();
+    searchRef.current = controller;
+    setVanityProgress(null);
+    setSearching(true);
+    try {
+      const pattern = vanityPattern;
+      const privateKey = await findVanityKey(pattern, { signal: controller.signal, onProgress: setVanityProgress });
+      const wallet = encryptPrivateKey(privateKey, password, name);
+      setWallets((prevWallets) => [...prevWallets, wallet]);
+      setVanityResult({ name: wallet.name, address: wallet.address, pattern });
+      setVanityPattern(NO_PATTERN);
+      form.reset();
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        setCreateError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      searchRef.current = null;
+      setSearching(false);
+    }
+  }
 
   async function createWithPasskey(handle: string) {
     // Keep the suffix shown to the user unless a wallet on this device already has that name.
@@ -108,6 +160,11 @@ export default function CreateWallet() {
       setCreateError(null);
       if (usesPasskey) {
         await createWithPasskey(normalizeHandle(value.name));
+        return;
+      }
+
+      if (usesVanity) {
+        await createVanityWallet(value.password, value.name);
         return;
       }
 
@@ -150,6 +207,20 @@ export default function CreateWallet() {
     form.reset();
   }
 
+  function chooseKind(next: NewWalletKind) {
+    setKind(next);
+    // A vanity address is a private key's; phrases go back to browser randomness.
+    if (next !== "private-key" && randomness === "vanity") setRandomness("browser");
+  }
+
+  if (vanityResult) {
+    return (
+      <div className="flex flex-col gap-2">
+        <VanityWalletResult {...vanityResult} onDone={() => setVanityResult(null)} />
+      </div>
+    );
+  }
+
   if (diceResult) {
     return (
       <div className="flex flex-col gap-2">
@@ -161,11 +232,13 @@ export default function CreateWallet() {
   return (
     <div className="flex flex-col gap-2">
       <h2 className="text-md text-muted-foreground">
-        {usesPasskey
-          ? "Pick a name. Your passkey (Face ID, Touch ID or device PIN) protects the wallet, with no password"
-          : "Enter a name and a strong password to create a new wallet"}
+        {protection === "shamir"
+          ? "Split a new wallet into shares to keep in different places"
+          : usesPasskey
+            ? "Pick a name. Your passkey (Face ID, Touch ID or device PIN) protects the wallet, with no password"
+            : "Enter a name and a strong password to create a new wallet"}
       </h2>
-      <div className="flex flex-row gap-2" role="group" aria-label="Protect with">
+      <div className="flex flex-row flex-wrap gap-2" role="group" aria-label="Protect with">
         {PROTECTIONS.map((option) => (
           <Button
             key={option.protection}
@@ -173,7 +246,7 @@ export default function CreateWallet() {
             size="sm"
             variant={protection === option.protection ? "default" : "outline"}
             aria-pressed={protection === option.protection}
-            disabled={option.protection === "passkey" && !passkeySupported}
+            disabled={searching || (option.protection === "passkey" && !passkeySupported)}
             title={option.protection === "passkey" && !passkeySupported ? "This browser doesn't support passkeys" : undefined}
             onClick={() => chooseProtection(option.protection)}
             className="hover:cursor-pointer rounded-none"
@@ -182,6 +255,10 @@ export default function CreateWallet() {
           </Button>
         ))}
       </div>
+      {protection === "shamir" ? (
+        <ShamirBackupCreate />
+      ) : (
+      <>
       <div className="flex flex-row gap-2" role="group" aria-label="Wallet type">
         {NEW_WALLET_KINDS.map((option) => (
           <Button
@@ -190,7 +267,8 @@ export default function CreateWallet() {
             size="sm"
             variant={kind === option.kind ? "default" : "outline"}
             aria-pressed={kind === option.kind}
-            onClick={() => setKind(option.kind)}
+            disabled={searching}
+            onClick={() => chooseKind(option.kind)}
             className="hover:cursor-pointer rounded-none"
           >
             {option.label}
@@ -198,14 +276,15 @@ export default function CreateWallet() {
         ))}
       </div>
       {!usesPasskey && (
-        <div className="flex flex-row gap-2" role="group" aria-label="Randomness">
-          {RANDOMNESS.map((option) => (
+        <div className="flex flex-row flex-wrap gap-2" role="group" aria-label="Randomness">
+          {RANDOMNESS.filter((option) => option.randomness !== "vanity" || kind === "private-key").map((option) => (
             <Button
               key={option.randomness}
               type="button"
               size="sm"
               variant={randomness === option.randomness ? "default" : "outline"}
               aria-pressed={randomness === option.randomness}
+              disabled={searching}
               onClick={() => setRandomness(option.randomness)}
               className="hover:cursor-pointer rounded-none"
             >
@@ -213,6 +292,14 @@ export default function CreateWallet() {
             </Button>
           ))}
         </div>
+      )}
+      {usesVanity && (
+        <VanityAddressInput
+          pattern={vanityPattern}
+          onChange={setVanityPattern}
+          progress={vanityProgress}
+          searching={searching}
+        />
       )}
       {usesDice && (
         <>
@@ -362,34 +449,51 @@ export default function CreateWallet() {
                 <Button
                   className="hover:cursor-pointer rounded-none"
                   type="submit"
-                  disabled={!canSubmit || isSubmitting || (usesDice && !rollsReady)}
+                  disabled={
+                    !canSubmit || isSubmitting || (usesDice && !rollsReady) || !vanityReady
+                  }
                 >
                   {isSubmitting ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
+                      {searching && "Searching"}
                     </>
                   ) : (
                     <>Create</>
                   )}
                 </Button>
-                <Button
-                  type="reset"
-                  variant="outline"
-                  onClick={(e) => {
-                    // Avoid unexpected resets of form elements (especially <select> elements)
-                    e.preventDefault();
-                    form.reset();
-                  }}
-                  className="hover:cursor-pointer rounded-none border-secondary"
-                >
-                  Reset
-                </Button>
+                {searching ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => searchRef.current?.abort()}
+                    className="hover:cursor-pointer rounded-none border-secondary"
+                  >
+                    Stop
+                  </Button>
+                ) : (
+                  <Button
+                    type="reset"
+                    variant="outline"
+                    onClick={(e) => {
+                      // Avoid unexpected resets of form elements (especially <select> elements)
+                      e.preventDefault();
+                      form.reset();
+                      setVanityPattern(NO_PATTERN);
+                    }}
+                    className="hover:cursor-pointer rounded-none border-secondary"
+                  >
+                    Reset
+                  </Button>
+                )}
               </div>
             )}
           </form.Subscribe>
           {createError && <p className="text-xs text-red-400">{createError}</p>}
         </div>
       </form>
+      </>
+      )}
     </div>
   );
 }

@@ -16,7 +16,10 @@ import {
 } from "wagmi";
 import { activeWalletAtom } from "@/atoms/activeWalletAtom";
 import { unlockWallet } from "@/lib/ethnym-wallet";
-import { isPasskeyWallet } from "@/lib/wallet-meta";
+import { hasPassphrase, needsPassword } from "@/lib/wallet-meta";
+import { sessionPassphrase } from "@/lib/session-secrets";
+import PassphraseField from "@/components/passphrase-field";
+import { passphraseValidator } from "@/lib/passphrase-validator";
 import { truncateAddress } from "@/lib/utils";
 import { TransactionStatus } from "@/components/transaction-status";
 
@@ -41,8 +44,13 @@ export function validateTransaction(value: string): WagmiPreparedTransaction | s
 export default function SendRawTransactionForm() {
   const config = useConfig();
   const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
-  // Passkey wallets unlock with Face ID, Touch ID or the device PIN instead of a password.
-  const usesPasskey = activeWallet ? isPasskeyWallet(activeWallet) : false;
+  // Passkey wallets unlock with Face ID, Touch ID or the device PIN, and an open
+  // Shamir wallet from memory, instead of a password.
+  const usesPasskey = activeWallet ? !needsPassword(activeWallet) : false;
+  // A hidden wallet uses the passphrase it was opened with. Only a saved record
+  // with a passphrase (from another app) asks for it here.
+  const usesPassphrase =
+    activeWallet ? hasPassphrase(activeWallet) && sessionPassphrase(activeWallet.id) === undefined : false;
   const [unlockError, setUnlockError] = useState<string | null>(null);
 
   const {
@@ -56,6 +64,7 @@ export default function SendRawTransactionForm() {
     defaultValues: {
       rawTransactionData: "",
       password: "",
+      passphrase: "",
     },
     onSubmit: async ({ value }) => {
       if (!activeWallet) {
@@ -72,7 +81,7 @@ export default function SendRawTransactionForm() {
       let account;
       try {
         setUnlockError(null);
-        account = await unlockWallet(activeWallet, value.password);
+        account = await unlockWallet(activeWallet, value.password, value.passphrase);
       } catch (error) {
         setUnlockError(error instanceof Error ? error.message : String(error));
         return;
@@ -259,6 +268,15 @@ export default function SendRawTransactionForm() {
               </div>
             )}
           </form.Field>
+          {usesPassphrase && (
+            <form.Field name="passphrase" validators={{ onChange: passphraseValidator(usesPassphrase) }}>
+              {(field) => (
+                <div className="pt-2">
+                  <PassphraseField field={field} />
+                </div>
+              )}
+            </form.Field>
+          )}
         </div>
         )}
         {unlockError && <p className="text-xs text-red-400">{unlockError}</p>}

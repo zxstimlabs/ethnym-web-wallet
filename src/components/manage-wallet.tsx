@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/select";
 import { truncateAddress } from "@/lib/utils";
 import { walletsAtom } from "@/atoms/walletsAtom";
-import { activeWalletAtom } from "@/atoms/activeWalletAtom";
+import { activeWalletAtom, openSessionWalletAtom, sessionWalletAtom } from "@/atoms/activeWalletAtom";
 import InlineCopyButton from "@/components/inline-copy-button";
 import { Cuer } from "cuer";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -19,6 +19,8 @@ import ExportWallet from "@/components/export-wallet";
 import DeleteWallet from "@/components/delete-wallet";
 import ImportWallet from "@/components/import-wallet";
 import MigrationWalletStorage from "@/components/migration-wallet-storage";
+import WalletAccounts from "@/components/wallet-accounts";
+import { isShamirWallet, walletLabel } from "@/lib/wallet-meta";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -29,9 +31,12 @@ export default function ManageWallet() {
   const wallets = useAtomValue<Array<Wallet>>(walletsAtom);
   const activeWallet = useAtomValue<Wallet | null>(activeWalletAtom);
   const setActiveWallet = useSetAtom(activeWalletAtom);
+  // A hidden or Shamir wallet open for the session: in memory only, never saved.
+  const session = useAtomValue(sessionWalletAtom);
+  const openSession = useSetAtom(openSessionWalletAtom);
 
   const walletItems = wallets.map((wallet) => ({
-    label: wallet.name,
+    label: walletLabel(wallet),
     value: wallet.id,
     address: wallet.address,
   }));
@@ -51,13 +56,13 @@ export default function ManageWallet() {
       <div className="flex flex-row justify-between items-center bg-primary text-secondary pl-1">
         <h1 className="text-md font-bold">Wallets</h1>
       </div>
-      {wallets && wallets.length > 0 ? (
+      {(wallets && wallets.length > 0) || session ? (
         <div className="flex flex-col gap-4 px-4 py-2">
           <div className="flex flex-col gap-2">
             <Select value={activeWallet?.id ?? null} onValueChange={handleSelectWallet}>
               <SelectTrigger className="w-full border-primary border rounded-none">
                 {activeWallet ? (
-                  <p>{activeWallet.name}</p>
+                  <p>{walletLabel(activeWallet)}</p>
                 ) : (
                   <p className="text-muted-foreground">No wallet selected</p>
                 )}
@@ -86,6 +91,23 @@ export default function ManageWallet() {
             <p className="text-xs text-muted-foreground font-mono break-all">{activeWallet?.address}</p>
             <InlineCopyButton text={activeWallet?.address} />
           </div>
+          {session && (
+            <div className="flex flex-row flex-wrap items-center justify-between gap-2 border border-dotted border-primary p-2">
+              <p className="text-xs">
+                {isShamirWallet(session) ? "Shamir wallet" : "Hidden wallet"} open for this session. Nothing about it
+                is saved: it's forgotten when you close it or leave the page.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => openSession(null)}
+                className="rounded-none hover:cursor-pointer"
+              >
+                Close
+              </Button>
+            </div>
+          )}
           <Dialog>
             <DialogTrigger
               render={
@@ -129,6 +151,9 @@ export default function ManageWallet() {
                     <TabsTrigger className="rounded-none" value="create">
                       Create
                     </TabsTrigger>
+                    <TabsTrigger className="rounded-none" value="accounts">
+                      Accounts
+                    </TabsTrigger>
                     <TabsTrigger className="rounded-none" value="export">
                       Export
                     </TabsTrigger>
@@ -141,6 +166,9 @@ export default function ManageWallet() {
                   </TabsList>
                   <TabsContent value="create" className="flex flex-col gap-2">
                     <CreateWallet />
+                  </TabsContent>
+                  <TabsContent value="accounts" className="flex flex-col gap-2">
+                    <WalletAccounts />
                   </TabsContent>
                   <TabsContent value="export" className="flex flex-col gap-2">
                     <ExportWallet />
