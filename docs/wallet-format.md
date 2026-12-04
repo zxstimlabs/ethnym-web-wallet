@@ -105,6 +105,29 @@ private key has exactly one account.
 - **Deleting an account** deletes only its record. Every record holds the whole secret.
 - **Hidden and Shamir wallets' accounts aren't saved,** like the wallets themselves.
 
+### Other derivation paths
+
+Some wallets put a phrase's accounts elsewhere. A record's `path` can be any BIP-32 path (`m/`
+then 1 to 10 indexes below 2^31, each hardened with `'` or not), so apps can save those accounts
+too. They offer them as templates, with `{n}` for the account number (0 is the first):
+
+| Scheme | Account *n* | Used by |
+|---|---|---|
+| Standard | `m/44'/60'/0'/0/n` | MetaMask, Rabby, Trezor and most wallets |
+| Ledger Live | `m/44'/60'/n'/0/0` | Ledger Live |
+| Ledger legacy | `m/44'/60'/0'/n` | Ledger's old Chrome app, MyEtherWallet, MyCrypto |
+| Custom | a path the user types, with at most one `{n}` | |
+
+- **Unlocking follows the record's path,** whatever it is. Nothing else about the record changes,
+  so this needs no new `walletVersion`.
+- **Labels name the scheme:** "Main · Ledger Live 3" for `m/44'/60'/2'/0/0`, "Main · Ledger
+  legacy 1" for `m/44'/60'/0'/0`. A path on no scheme shows in full: "Main · m/44'/60'/1'/0/7".
+  The schemes meet at `m/44'/60'/0'/0/0`, the standard first account, which is "Main".
+- **The next account on a scheme** is its lowest *n* whose address isn't on the device, as on the
+  standard path. A template without `{n}` is a single account.
+- **Apps may let the user pick accounts by number** on any scheme, not only the next one, and
+  browse a range of them first (with balances, to find the ones in use).
+
 ### Vanity addresses (password wallets)
 
 A `private-key` wallet can have an address that starts and/or ends with hex characters the user
