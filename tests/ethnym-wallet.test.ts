@@ -408,7 +408,7 @@ describe("more accounts", () => {
 
     const live = await addWalletAccount(wallet, [ADDRESS], PASSWORD, "m/44'/60'/{n}'/0/0");
     expect(walletLabel(live)).toBe("Test · Ledger Live 2");
-    expect(decryptWalletToAccount(live as WalletKeystore, PASSWORD).address).toBe(live.address);
+    expect(decryptWalletToAccount(live as WalletKeystore, PASSWORD).address).toBe(live.address as Hex);
   });
 
   test("a hidden wallet's accounts aren't saved", async () => {

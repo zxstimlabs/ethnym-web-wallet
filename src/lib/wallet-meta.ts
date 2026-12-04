@@ -84,8 +84,9 @@ export function templatePath(template: string, index: number): string {
 
 /** The account index of `path` on a template, or undefined when the path isn't on it. */
 export function templateIndex(template: string, path: string): number | undefined {
-  const [before, after] = template.split("{n}");
-  if (after === undefined) return path === template ? 0 : undefined;
+  const parts = template.split("{n}");
+  if (parts.length === 1) return path === template ? 0 : undefined;
+  const [before = "", after = ""] = parts;
   if (!path.startsWith(before) || !path.endsWith(after)) return undefined;
   const digits = path.slice(before.length, path.length - after.length);
   return /^(0|[1-9][0-9]*)$/.test(digits) && isDerivationPath(path) ? Number(digits) : undefined;
